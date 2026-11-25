@@ -1,16 +1,34 @@
-"""Cadres autour de groupes de nœuds (sans influence sur le layout)."""
+"""Frames drawn around groups of nodes.
+
+Frames do not influence the layout: their rectangle is computed from the nodes
+they contain.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from types import TracebackType
+from typing import Self
 from xml.sax.saxutils import escape
 
-from .core import FrameDecoration, FrameDrawing, current
+from .core import FrameDecoration, FrameDrawing, Rect, current
 from .decorations import FONT_SIZE, text_size
 
 
-def _label(text: str, x: float, y: float, anchor: str = "start", rotate: bool = False) -> str:
+def text_label(text: str, x: float, y: float, anchor: str = "start", rotate: bool = False) -> str:
+    """Draw a text label.
+
+    Args:
+        text: The text.
+        x: X coordinate of the anchor point.
+        y: Y coordinate of the anchor point.
+        anchor: SVG ``text-anchor`` value: ``"start"``, ``"middle"`` or ``"end"``.
+        rotate: Whether to rotate the text by 90 degrees counter-clockwise around
+            the anchor point.
+
+    Returns:
+        The SVG of the text.
+    """
     transform = f' transform="rotate(-90 {x:g} {y:g})"' if rotate else ""
     return (
         f'<text x="{x:g}" y="{y:g}" text-anchor="{anchor}" dominant-baseline="central" '
@@ -19,13 +37,40 @@ def _label(text: str, x: float, y: float, anchor: str = "start", rotate: bool = 
 
 
 def outline(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
-    """Rectangle plein, label au-dessus du coin supérieur gauche."""
+    """Frame decoration: plain rectangle, label above the top-left corner.
+
+    Args:
+        label: Label of the frame, if any.
+        x: X coordinate of the left side of the frame rectangle.
+        y: Y coordinate of the top side of the frame rectangle.
+        w: Width of the frame rectangle.
+        h: Height of the frame rectangle.
+
+    Returns:
+        The drawing of the frame.
+    """
     svg = f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" stroke="black"/>'
-    return FrameDrawing(svg + (_label(label, x, y - 10) if label else ""), top=20 if label else 0)
+    return FrameDrawing(
+        svg + (text_label(label, x, y - 10) if label else ""), top=20 if label else 0
+    )
 
 
 def solid(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
-    """Rectangle à trait plein, label encadré à l'intérieur, dans le coin supérieur gauche."""
+    """Frame decoration: plain rectangle, label in a box inside the top-left corner.
+
+    The box takes room inside the frame; use ``padding_top`` to keep it clear of
+    the nodes.
+
+    Args:
+        label: Label of the frame, if any.
+        x: X coordinate of the left side of the frame rectangle.
+        y: Y coordinate of the top side of the frame rectangle.
+        w: Width of the frame rectangle.
+        h: Height of the frame rectangle.
+
+    Returns:
+        The drawing of the frame.
+    """
     svg = f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" stroke="black"/>'
     if not label:
         return FrameDrawing(svg)
@@ -33,22 +78,48 @@ def solid(label: str | None, x: float, y: float, w: float, h: float) -> FrameDra
     tab_w, tab_h = tw + 16, th + 8
     tab = (
         f'<rect x="{x:g}" y="{y:g}" width="{tab_w:g}" height="{tab_h:g}" '
-        f'fill="white" stroke="black"/>' + _label(label, x + tab_w / 2, y + tab_h / 2, "middle")
+        f'fill="white" stroke="black"/>' + text_label(label, x + tab_w / 2, y + tab_h / 2, "middle")
     )
     return FrameDrawing(svg + tab)
 
 
 def dashed(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
-    """Rectangle en pointillés, label au-dessus du coin supérieur gauche."""
+    """Frame decoration: dashed rectangle, label above the top-left corner.
+
+    Args:
+        label: Label of the frame, if any.
+        x: X coordinate of the left side of the frame rectangle.
+        y: Y coordinate of the top side of the frame rectangle.
+        w: Width of the frame rectangle.
+        h: Height of the frame rectangle.
+
+    Returns:
+        The drawing of the frame.
+    """
     svg = (
         f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" '
         f'stroke="gray" stroke-dasharray="6 4"/>'
     )
-    return FrameDrawing(svg + (_label(label, x, y - 10) if label else ""), top=20 if label else 0)
+    return FrameDrawing(
+        svg + (text_label(label, x, y - 10) if label else ""), top=20 if label else 0
+    )
 
 
 def lane(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
-    """Couloir: rectangle avec un bandeau vertical à gauche portant le label."""
+    """Frame decoration: rectangle with a vertical band on its left.
+
+    The band is outside of the rectangle and holds the rotated label.
+
+    Args:
+        label: Label of the frame, if any.
+        x: X coordinate of the left side of the frame rectangle.
+        y: Y coordinate of the top side of the frame rectangle.
+        w: Width of the frame rectangle.
+        h: Height of the frame rectangle.
+
+    Returns:
+        The drawing of the frame.
+    """
     band = 28
     svg = (
         f'<rect x="{x - band:g}" y="{y:g}" width="{band:g}" height="{h:g}" '
@@ -56,23 +127,50 @@ def lane(label: str | None, x: float, y: float, w: float, h: float) -> FrameDraw
         f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" stroke="black"/>'
     )
     return FrameDrawing(
-        svg + (_label(label, x - band / 2, y + h / 2, "middle", rotate=True) if label else ""),
+        svg + (text_label(label, x - band / 2, y + h / 2, "middle", rotate=True) if label else ""),
         left=band,
     )
 
 
 @dataclass(eq=False)
 class Frame:
-    """Cadre, utilisé comme gestionnaire de contexte: les nœuds créés dans le
-    bloc `with` en font partie. Les cadres peuvent être imbriqués."""
+    """A frame around a group of nodes, used as a context manager.
+
+    The nodes created inside the ``with`` block belong to the frame. Frames can be
+    nested. A frame without nodes is not drawn.
+
+    Example::
+
+        with Frame(label="Title", decoration=solid):
+            a = node("A")
+
+    Attributes:
+        label: Label of the frame.
+        decoration: Function that draws the frame.
+        padding: Distance between the nodes and the frame.
+        padding_top: Distance on the top side, if different from ``padding``.
+        parent: Enclosing frame, set when the block is entered.
+    """
 
     label: str | None = None
     decoration: FrameDecoration = outline
     padding: float = 15
-    padding_top: float | None = None  # par défaut: padding
+    padding_top: float | None = None
     parent: Frame | None = None
 
-    def __enter__(self) -> Frame:
+    def adjust(self, rects: dict[Frame, Rect]) -> None:
+        """Hook called by the renderer once the natural rectangles are computed.
+
+        The natural rectangle of a frame is the union of its nodes and nested
+        frames, plus the padding. A composite frame can override this method to
+        modify the rectangles, its own and those of its nested frames.
+
+        Args:
+            rects: Rectangle of each non-empty frame. Modified in place.
+        """
+
+    def __enter__(self) -> Self:
+        """Open the frame: the nodes created from now on belong to it."""
         g = current()
         self.parent = g.frame
         g.frame = self
@@ -85,4 +183,5 @@ class Frame:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
+        """Close the frame."""
         current().frame = self.parent

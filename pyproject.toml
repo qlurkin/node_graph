@@ -1,7 +1,7 @@
 [project]
 name = "node-graph"
 version = "0.1.0"
-description = "Add your description here"
+description = "Declare node graphs in Python and render them as SVG"
 readme = "README.md"
 authors = [
     { name = "Quentin Lurkin", email = "qlurkin@gmail.com" }
@@ -19,10 +19,18 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "ruff>=0.17.6",
+    "ty>=0.0.108",
 ]
 
 [tool.ruff]
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"*example*.py" = ["D"]
+

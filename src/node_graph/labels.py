@@ -1,4 +1,4 @@
-"""Labels externes (xlabel) des nœuds: emprise et dessin."""
+"""External labels (``xlabel``) of the nodes: footprint and drawing."""
 
 from __future__ import annotations
 
@@ -10,7 +10,10 @@ from .decorations import text_size, text_svg
 
 @dataclass
 class Extents:
-    """Distances depuis le centre du nœud jusqu'aux bords de son emprise."""
+    """Distances from the center of a node to the sides of its footprint.
+
+    The footprint is the bounding box of the node and of its external label.
+    """
 
     left: float
     right: float
@@ -19,7 +22,7 @@ class Extents:
 
 
 def label_offset(node: Node, shape: Shape) -> Point:
-    """Position du centre du xlabel relativement au centre du nœud."""
+    """Position of the center of the external label relative to the node center."""
     assert node.xlabel is not None
     lw, lh = text_size(node.xlabel)
     dx, dy = node.xpos.vector
@@ -30,7 +33,7 @@ def label_offset(node: Node, shape: Shape) -> Point:
 
 
 def extents(node: Node, shape: Shape) -> Extents:
-    """Emprise du nœud et de son xlabel éventuel."""
+    """Compute the footprint of a node, including its external label if any."""
     e = Extents(shape.width / 2, shape.width / 2, shape.height / 2, shape.height / 2)
     if node.xlabel is None:
         return e
@@ -45,6 +48,7 @@ def extents(node: Node, shape: Shape) -> Extents:
 
 
 def xlabel_svg(node: Node, shape: Shape, cx: float, cy: float) -> str:
+    """Draw the external label of a node, centered on the node at ``(cx, cy)``."""
     if node.xlabel is None:
         return ""
     ox, oy = label_offset(node, shape)

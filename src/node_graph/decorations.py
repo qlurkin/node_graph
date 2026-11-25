@@ -1,3 +1,5 @@
+"""Decorations for nodes: functions that draw a node and compute its size."""
+
 from __future__ import annotations
 
 from xml.sax.saxutils import escape
@@ -11,11 +13,31 @@ PADDING = 10
 
 
 def text_size(content: str) -> tuple[float, float]:
+    r"""Estimate the size of a (possibly multi-line) text.
+
+    The estimation uses a fixed character width.
+
+    Args:
+        content: The text. Lines are separated by ``"\n"``.
+
+    Returns:
+        The estimated ``(width, height)``.
+    """
     lines = content.split("\n")
     return (max(len(line) for line in lines) * CHAR_WIDTH, len(lines) * LINE_HEIGHT)
 
 
 def text_svg(content: str, cx: float, cy: float) -> str:
+    r"""Draw a (possibly multi-line) text centered on a point.
+
+    Args:
+        content: The text. Lines are separated by ``"\n"``.
+        cx: X coordinate of the center.
+        cy: Y coordinate of the center.
+
+    Returns:
+        The SVG of the text.
+    """
     lines = content.split("\n")
     top = cy - len(lines) * LINE_HEIGHT / 2 + LINE_HEIGHT / 2
     return "".join(
@@ -27,6 +49,14 @@ def text_svg(content: str, cx: float, cy: float) -> str:
 
 
 def plain(content: str) -> Shape:
+    """Node decoration that draws the text only.
+
+    Args:
+        content: Text of the node.
+
+    Returns:
+        The shape of the node.
+    """
     w, h = text_size(content)
     return Shape(w, h, lambda cx, cy: text_svg(content, cx, cy))
 
@@ -39,8 +69,19 @@ def rounded_box(
     bottom: float = PADDING,
     left: float = PADDING,
 ) -> Decoration:
-    """Renvoie une décoration: rectangle aux coins arrondis de rayon `radius`,
-    avec un padding autour du texte (top, right, bottom, left)."""
+    """Create a decoration that draws the text in a rectangle with rounded corners.
+
+    Args:
+        radius: Radius of the corners. It is reduced when larger than half the
+            width or height of the rectangle.
+        top: Padding between the text and the top of the rectangle.
+        right: Padding between the text and the right of the rectangle.
+        bottom: Padding between the text and the bottom of the rectangle.
+        left: Padding between the text and the left of the rectangle.
+
+    Returns:
+        A node decoration.
+    """
 
     def decoration(content: str) -> Shape:
         tw, th = text_size(content)
@@ -60,9 +101,18 @@ def rounded_box(
 
 
 box = rounded_box(0)
+"""Node decoration that draws the text in a rectangle with square corners."""
 
 
 def diamond(content: str) -> Shape:
+    """Node decoration that draws the text in a diamond.
+
+    Args:
+        content: Text of the node.
+
+    Returns:
+        The shape of the node.
+    """
     tw, th = text_size(content)
     w, h = 2 * (tw + PADDING), 2 * (th + PADDING)
 
@@ -75,6 +125,14 @@ def diamond(content: str) -> Shape:
 
 
 def ellipse(content: str) -> Shape:
+    """Node decoration that draws the text in an ellipse.
+
+    Args:
+        content: Text of the node.
+
+    Returns:
+        The shape of the node.
+    """
     tw, th = text_size(content)
     w, h = tw * 1.5 + 2 * PADDING, th * 1.5 + 2 * PADDING
     return Shape(
