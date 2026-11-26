@@ -13,7 +13,9 @@ from pathlib import Path
 import pytest
 
 from node_graph.core import Graph, Rect
-from node_graph.render import _layout_and_route, _shape_rect, render
+from node_graph.labels import node_rects, shape_rect, xlabel_rect
+from node_graph.linklabels import end_rooms, hits, shortage
+from node_graph.render import _layout_and_route, render
 from node_graph.routing import segments
 from node_graph.search import Segment
 
@@ -36,14 +38,14 @@ def scene(request: pytest.FixtureRequest) -> tuple[str, Graph]:
 
 def test_nodes_do_not_overlap(scene: tuple[str, Graph]) -> None:
     _, g = scene
-    _, boxes, _ = _layout_and_route(g)
+    boxes = _layout_and_route(g).boxes
     for (a, ra), (b, rb) in itertools.combinations(boxes.items(), 2):
         assert not _overlap(ra, rb), f"{a.content!r} overlaps {b.content!r}"
 
 
 def test_links_are_orthogonal(scene: tuple[str, Graph]) -> None:
     _, g = scene
-    _, _, paths = _layout_and_route(g)
+    paths = _layout_and_route(g).paths
     for pts in paths:
         for (x0, y0), (x1, y1) in segments(pts):
             assert x0 == x1 or y0 == y1, f"diagonal segment in {pts}"
@@ -51,10 +53,11 @@ def test_links_are_orthogonal(scene: tuple[str, Graph]) -> None:
 
 def test_links_do_not_cross_nodes(scene: tuple[str, Graph]) -> None:
     _, g = scene
-    lay, _, paths = _layout_and_route(g)
+    drawing = _layout_and_route(g)
+    lay, paths = drawing.layout, drawing.paths
     for lk, pts in zip(g.links, paths, strict=True):
         for placed in lay.placed.values():
-            r = _shape_rect(placed)
+            r = shape_rect(placed[2], placed[0], placed[1])
             for (x0, y0), (x1, y1) in segments(pts):
                 seg = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
                 # a segment is a degenerate rectangle: test against the open node (path
@@ -84,7 +87,7 @@ def test_links_do_not_meet(scene: tuple[str, Graph]) -> None:
     # Independent of the router's own conflict counting, which has had blind spots:
     # two links of these diagrams never share a single point.
     _, g = scene
-    _, _, paths = _layout_and_route(g)
+    paths = _layout_and_route(g).paths
     for (i, p), (j, q) in itertools.combinations(enumerate(paths), 2):
         for a in segments(p):
             for b in segments(q):
@@ -92,6 +95,69 @@ def test_links_do_not_meet(scene: tuple[str, Graph]) -> None:
                 assert not _touch(a, b), (
                     f"links {li.source.content!r}->{li.target.content!r} and "
                     f"{lj.source.content!r}->{lj.target.content!r} meet near {a[0]}"
+                )
+
+
+def _labels(g: Graph):
+    """Each placed label with the index of its link, and the drawing."""
+    drawing = _layout_and_route(g)
+    placed = [(i, lb) for i, ls in enumerate(drawing.labels) for lb in ls]
+    return drawing, placed
+
+
+def _node_rects(drawing) -> list[tuple[str, Rect]]:
+    return [
+        (n.content or n.xlabel or "?", r)
+        for n, (x, y, s) in drawing.layout.placed.items()
+        for r in node_rects(n, s, x, y)
+    ]
+
+
+def test_labels_do_not_cover_nodes(scene: tuple[str, Graph]) -> None:
+    _, g = scene
+    drawing, placed = _labels(g)
+    for i, lb in placed:
+        for name, r in _node_rects(drawing):
+            assert not _overlap(lb.rect, r), f"{lb.kind} {lb.text!r} of link {i} covers {name!r}"
+
+
+def test_labels_do_not_overlap(scene: tuple[str, Graph]) -> None:
+    _, g = scene
+    _, placed = _labels(g)
+    for (i, a), (j, b) in itertools.combinations(placed, 2):
+        assert not _overlap(a.rect, b.rect), f"{a.text!r} (link {i}) overlaps {b.text!r} (link {j})"
+
+
+def test_links_do_not_cross_labels(scene: tuple[str, Graph]) -> None:
+    _, g = scene
+    drawing, placed = _labels(g)
+    for i, lb in placed:
+        for j, pts in enumerate(drawing.paths):
+            for k, seg in enumerate(segments(pts)):
+                if j == i and k == lb.host:
+                    continue  # a middle label sits on its segment, hiding it
+                assert not hits(seg, lb.rect), f"link {j} crosses {lb.text!r} of link {i}"
+
+
+def test_middle_labels_fit_their_segment(scene: tuple[str, Graph]) -> None:
+    _, g = scene
+    drawing, _ = _labels(g)
+    for lk, pts, ls in zip(g.links, drawing.paths, drawing.labels, strict=True):
+        rooms = end_rooms(pts, ls, lk.start is not None, lk.end is not None)
+        for lb in ls:
+            if lb.host is not None:
+                assert shortage(pts, lb, rooms) == 0, f"{lb.text!r} is longer than its segment"
+
+
+def test_links_avoid_their_own_xlabels(scene: tuple[str, Graph]) -> None:
+    _, g = scene
+    drawing = _layout_and_route(g)
+    for lk, pts in zip(g.links, drawing.paths, strict=True):
+        for n in {lk.source, lk.target}:
+            x, y, s = drawing.layout.placed[n]
+            if (xr := xlabel_rect(n, s, x, y)) is not None:
+                assert not any(hits(seg, xr) for seg in segments(pts)), (
+                    f"a link of {n.xlabel!r} crosses it"
                 )
 
 

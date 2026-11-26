@@ -100,9 +100,32 @@ def formatting() -> Graph:
     return current()
 
 
+def labels() -> Graph:
+    """Every kind of label in tight spots.
+
+    Long middle labels between close nodes, end labels next to middle labels, an
+    external label on the side a link would naturally leave from.
+    """
+    graph()
+    s = start()
+    g = xor_gate(xlabel="Commande\nvalide ?", xpos=Direction.EAST).right_of(s)
+    t1 = task("Préparer").right_of(g)
+    t2 = task("Refuser").below(g)
+    t3 = task("Expédier").right_of(t1)
+    e = end().right_of(t3)
+    sequence(s, g)
+    flow(g, t1, start_label="oui", label="**traitement standard**")
+    flow(g, t2, start_label="non", label="motif du refus")
+    sequence(t1, t3, label="envoi par transporteur")
+    flow(t3, e, end_label="fin")
+    flow(t2, e, label="notification", end_label="échec")
+    return current()
+
+
 SCENES: dict[str, Callable[[], Graph]] = {
     "basic": basic,
     "bpmn_pool": bpmn_pool,
     "bubble_sort": bubble_sort,
     "formatting": formatting,
+    "labels": labels,
 }

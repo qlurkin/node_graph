@@ -149,3 +149,94 @@ def clearance_needs(
         cfg.clear,
     )
     return rows, cols
+
+
+# A label to make room for: its rectangle, and the room to keep around it along x and
+# along y.
+LabelRoom = tuple[Rect, float, float]
+
+
+def label_needs(
+    lay: Layout, boxes: dict[Node, Rect], labels: Sequence[LabelRoom]
+) -> tuple[Pairs, Pairs]:
+    """Compute the distances to impose in the grid so that the labels of the links fit.
+
+    Every node too close to a label is pushed away from it, along the axis that
+    needs the smallest move: the rows (or columns) between the label and the node
+    are moved apart. A label pushed on both sides, like a label between two nodes
+    of the same row, asks for both moves at once.
+
+    Args:
+        lay: The current layout.
+        boxes: Footprint of each node.
+        labels: The labels, with the room to keep around them.
+
+    Returns:
+        The minimum distances to impose between pairs of rows and between pairs of
+        columns.
+    """
+    out: tuple[Pairs, Pairs] = ({}, {})
+    grids = (lay.rows, lay.cols)
+    for r, mx, my in labels:
+        center = ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)
+        # axis 0: rows (y), axis 1: columns (x)
+        anchors = (_anchors(lay.rows, center[1]), _anchors(lay.cols, center[0]))
+        pushes: dict[tuple[int, tuple[int, int]], list[float]] = {}
+        for n, b in boxes.items():
+            if not (
+                r[0] - mx < b[2] and r[2] + mx > b[0] and r[1] - my < b[3] and r[3] + my > b[1]
+            ):
+                continue
+            options = []
+            for axis, (lo, hi, room, index) in enumerate(((1, 3, my, n.row), (0, 2, mx, n.col))):
+                a = anchors[axis]
+                if a is None:
+                    continue
+                c = center[1 - axis]
+                if b[lo] >= c - EPS and a[0] < index:  # node after the label
+                    options.append((r[hi] + room - b[lo], axis, (a[0], index), 1))
+                elif b[hi] <= c + EPS and index < a[1]:  # node before the label
+                    options.append((b[hi] + room - r[lo], axis, (index, a[1]), 0))
+            if options:
+                deficit, axis, key, side = min(options)
+                push = pushes.setdefault((axis, key), [0.0, 0.0])
+                push[side] = max(push[side], deficit)
+        for (axis, key), (before, after) in pushes.items():
+            pos = grids[axis]
+            dist = pos[key[1]] - pos[key[0]] + before + after
+            out[axis][key] = max(out[axis].get(key, 0.0), dist)
+    return out
+
+
+# A segment that must be longer: its start, its end, and the length it must have.
+Stretch = tuple[Point, Point, float]
+
+
+def stretch_needs(lay: Layout, stretches: Sequence[Stretch]) -> tuple[Pairs, Pairs]:
+    """Compute the distances to impose in the grid so that segments get longer.
+
+    The rows (or columns) at or beyond both ends of a segment are moved apart by
+    the missing length. This gives room to a label longer than its segment.
+
+    Args:
+        lay: The current layout.
+        stretches: The segments, with the length they must have.
+
+    Returns:
+        The minimum distances to impose between pairs of rows and between pairs of
+        columns.
+    """
+    rows: Pairs = {}
+    cols: Pairs = {}
+    for a, b, length in stretches:
+        horizontal = a[1] == b[1]
+        axis = 0 if horizontal else 1
+        lo, hi = sorted((a[axis], b[axis]))
+        pos, out = (lay.cols, cols) if horizontal else (lay.rows, rows)
+        first, last = _anchors(pos, lo), _anchors(pos, hi)
+        if first is None or last is None or first[0] >= last[1]:
+            continue
+        key = (first[0], last[1])
+        dist = pos[key[1]] - pos[key[0]] + length - (hi - lo)
+        out[key] = max(out.get(key, 0.0), dist)
+    return rows, cols

@@ -51,7 +51,7 @@ def main() -> None:
         g = build(n)
         searches = 0
         t = time.perf_counter()
-        _, _, paths = _layout_and_route(g)
+        paths = _layout_and_route(g).paths
         dt = time.perf_counter() - t
         segs = [routing.segments(p) for p in paths]
         conflicts = (

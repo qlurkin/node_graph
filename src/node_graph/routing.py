@@ -8,6 +8,7 @@ from math import hypot, inf
 from typing import NamedTuple
 
 from .core import Direction, Point, Rect, Routing
+from .linklabels import LabelSpec, PlacedLabel, label_conflicts, place_labels
 from .search import DIRS, MIN_TURNS, Segment, corners, find_path
 
 
@@ -187,13 +188,6 @@ def rounded_path(pts: list[Point], radius: float) -> str:
     return " ".join(parts)
 
 
-def label_position(pts: list[Point]) -> Point:
-    """Find where to put the label of a link: the middle of its longest segment."""
-    segs = list(itertools.pairwise(pts))
-    a, b = max(segs, key=lambda s: hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]))
-    return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-
-
 class Request(NamedTuple):
     """Data needed to route a link.
 
@@ -203,6 +197,11 @@ class Request(NamedTuple):
         others: Rectangles of the other nodes.
         d0: Side of the source node imposed by the user, or None to choose it.
         d1: Side of the target node imposed by the user, or None to choose it.
+        labels: Labels of the link, placed once it is routed.
+        decorations: Whether the start and the end of the link have a decoration.
+        src_blocked: Side of the source node the link cannot leave from, unless
+            imposed: the side of its external label.
+        dst_blocked: Same, for the target node.
     """
 
     src: Rect
@@ -210,6 +209,25 @@ class Request(NamedTuple):
     others: Sequence[Rect]
     d0: Direction | None = None
     d1: Direction | None = None
+    labels: Sequence[LabelSpec] = ()
+    decorations: tuple[bool, bool] = (False, False)
+    src_blocked: Direction | None = None
+    dst_blocked: Direction | None = None
+
+
+class Routed(NamedTuple):
+    """Result of the routing of all the links.
+
+    Attributes:
+        paths: Points of the path of each link.
+        labels: Placed labels of each link.
+        fallbacks: Indices of the links for which no path was found: their path
+            ignores the obstacles.
+    """
+
+    paths: list[list[Point]]
+    labels: list[list[PlacedLabel]]
+    fallbacks: set[int]
 
 
 MAX_PASSES = 3
@@ -260,15 +278,18 @@ def min_cost(p0: Point, d0: Direction, p1: Point, d1: Direction, cfg: Routing) -
     return abs(dx) + abs(dy) + cfg.bend * turns
 
 
-def _candidates(given: Direction | None, natural: Direction) -> list[Direction]:
+def _candidates(
+    given: Direction | None, natural: Direction, blocked: Direction | None = None
+) -> list[Direction]:
     """List the sides to try.
 
     This is the given side, or else all the sides but the one that turns its back
-    on the other node, the natural side first.
+    on the other node and the blocked one, the natural side first.
     """
     if given is not None:
         return [given]
-    return [natural, *(d for d in Direction if d not in (natural, natural.opposite))]
+    sides = [natural, *(d for d in Direction if d not in (natural, natural.opposite))]
+    return [d for d in sides if d != blocked] or sides
 
 
 def route_request(req: Request, used: Sequence[Segment], cfg: Routing, clear: float) -> list[Point]:
@@ -302,8 +323,8 @@ def _route_request(
         0.0, req.dst[1] - req.src[3], req.src[1] - req.dst[3]
     )
     best: tuple[float, list[Point]] | None = None
-    for d0 in _candidates(req.d0, nat0):
-        for d1 in _candidates(req.d1, nat1):
+    for d0 in _candidates(req.d0, nat0, req.src_blocked):
+        for d1 in _candidates(req.d1, nat1, req.dst_blocked):
             p0 = anchor_point(c0, (req.src[2] - req.src[0], req.src[3] - req.src[1]), d0)
             p1 = anchor_point(c1, (req.dst[2] - req.dst[0], req.dst[3] - req.dst[1]), d1)
             penalty = cfg.side * ((req.d0 is None and d0 != nat0) + (req.d1 is None and d1 != nat1))
@@ -326,53 +347,68 @@ def _route_request(
 def route_all(
     requests: Sequence[Request],
     cfg: Routing,
+    nodes: Sequence[Rect],
     clear: float | None = None,
-    fallbacks: set[int] | None = None,
-) -> list[list[Point]]:
-    """Route all the links.
+) -> Routed:
+    """Route all the links and place their labels.
 
-    A first pass routes the links in order, each one avoiding the previous ones.
-    Then every link that has crossings or overlaps is routed again, taking **all**
-    the other links into account (rip-up and reroute), as long as this reduces its
-    conflicts. Each accepted replacement decreases the total number of conflicts,
-    so the procedure converges.
+    A first pass routes the links in order, each one avoiding the previous ones and
+    their labels; the labels of a link are placed as soon as it is routed. Then
+    every link that has conflicts (crossings or overlaps with other links,
+    collisions of labels) is routed again, taking **all** the other links and labels
+    into account (rip-up and reroute), as long as this reduces its conflicts. Each
+    accepted replacement decreases the total number of conflicts, so the procedure
+    converges.
 
     Args:
         requests: The links to route.
         cfg: Routing parameters.
-        clear: Clearance around the nodes. Defaults to ``cfg.clear``.
-        fallbacks: If given, filled with the indices of the links for which no path
-            was found: their path ignores the obstacles.
+        nodes: Rectangles of the nodes and of their external labels, which the
+            labels of the links avoid.
+        clear: Clearance around the nodes and the labels. Defaults to ``cfg.clear``.
 
     Returns:
-        The points of the path of each link, in the order of the requests.
+        The paths and the labels of the links, in the order of the requests.
     """
     clear = cfg.clear if clear is None else clear
     paths: list[list[Point]] = []
+    labels: list[list[PlacedLabel]] = []
     failed: set[int] = set()
-    for i, req in enumerate(requests):
-        used = [seg for p in paths for seg in segments(p)]
+
+    def route(i: int, used: Sequence[Segment], others: Sequence[Rect]) -> tuple:
+        req = requests[i]
+        req = req._replace(others=[*req.others, *others])  # labels are obstacles too
         pts, cost = _route_request(req, used, cfg, clear)
+        placed = place_labels(pts, req.labels, req.decorations, nodes, used, others)
+        return pts, placed, cost >= FALLBACK_COST
+
+    for i in range(len(requests)):
+        used = [seg for p in paths for seg in segments(p)]
+        pts, placed, fallback = route(i, used, [lb.rect for ls in labels for lb in ls])
         paths.append(pts)
-        if cost >= FALLBACK_COST:
+        labels.append(placed)
+        if fallback:
             failed.add(i)
+
+    def score(i: int, pts: list[Point], placed: list[PlacedLabel], used, others) -> int:
+        return conflicts(pts, used) + label_conflicts(pts, placed, nodes, used, others)
+
     for _ in range(MAX_PASSES):
         changed = False
-        for i, req in enumerate(requests):
-            others = [seg for j, p in enumerate(paths) if j != i for seg in segments(p)]
-            before = conflicts(paths[i], others)
+        for i in range(len(requests)):
+            used = [seg for j, p in enumerate(paths) if j != i for seg in segments(p)]
+            others = [lb.rect for j, ls in enumerate(labels) if j != i for lb in ls]
+            before = score(i, paths[i], labels[i], used, others)
             if before == 0:
                 continue
-            new, cost = _route_request(req, others, cfg, clear)
-            if conflicts(new, others) < before:
-                paths[i] = new
+            pts, placed, fallback = route(i, used, others)
+            if score(i, pts, placed, used, others) < before:
+                paths[i], labels[i] = pts, placed
                 changed = True
-                if cost >= FALLBACK_COST:
+                if fallback:
                     failed.add(i)
                 else:
                     failed.discard(i)
         if not changed:
             break
-    if fallbacks is not None:
-        fallbacks.update(failed)
-    return paths
+    return Routed(paths, labels, failed)

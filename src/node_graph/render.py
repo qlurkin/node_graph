@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import itertools
 import warnings
-from collections.abc import Sequence
+from dataclasses import dataclass
 from math import hypot
 from pathlib import Path
 
-from .channels import Pairs, clearance_needs
-from .core import Graph, Link, Node, Point, Rect, RoutingWarning
-from .endlabels import place_end_label
+from .channels import LabelRoom, Pairs, Stretch, clearance_needs, label_needs, stretch_needs
+from .core import Graph, Link, Node, Point, Rect, Routing, RoutingWarning
 from .frames import Frame
-from .labels import extents, xlabel_svg
+from .labels import extents, node_rects, shape_rect, xlabel_rect, xlabel_svg
 from .layout import Layout, layout
-from .routing import Request, label_position, rounded_path, route_all
-from .search import Segment
-from .text import text_size, text_svg
+from .linklabels import ARROW, VISIBLE, LabelSpec, PlacedLabel, end_rooms, shortage
+from .routing import Request, rounded_path, route_all
+from .text import text_svg
 from .validate import check_frames, check_graph, describe
 
 
@@ -26,66 +24,73 @@ def _unit(a: Point, b: Point) -> Point:
     return ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
 
 
-def _request(link: Link, placed, boxes: dict[Node, Rect]) -> Request:
-    """Build the routing request of a link."""
-    others = [b for n, b in boxes.items() if n is not link.source and n is not link.target]
+def _label_specs(link: Link) -> list[LabelSpec]:
+    """The labels of a link, to place once it is routed."""
+    specs = []
+    if link.label:
+        specs.append(LabelSpec("label", link.label))
+    if link.start_label:
+        specs.append(LabelSpec("start", link.start_label))
+    if link.end_label:
+        specs.append(LabelSpec("end", link.end_label))
+    return specs
+
+
+def _request(link: Link, lay: Layout) -> Request:
+    """Build the routing request of a link.
+
+    The other nodes and their external labels are obstacles, and so are the
+    external labels of the two nodes of the link: it cannot leave or enter a node
+    on the side of its external label, unless that side is imposed.
+    """
+    ends = (link.source, link.target)
+    others = [
+        r for n, (x, y, s) in lay.placed.items() if n not in ends for r in node_rects(n, s, x, y)
+    ]
+    for n in set(ends):
+        x, y, s = lay.placed[n]
+        if (xr := xlabel_rect(n, s, x, y)) is not None:
+            others.append(xr)
+    (sx, sy, ss), (tx, ty, ts) = lay.placed[link.source], lay.placed[link.target]
     return Request(
-        _shape_rect(placed[link.source]),
-        _shape_rect(placed[link.target]),
+        shape_rect(ss, sx, sy),
+        shape_rect(ts, tx, ty),
         others,
         link.start_dir,
         link.end_dir,
+        _label_specs(link),
+        (link.start is not None, link.end is not None),
+        link.source.xpos if link.source.xlabel is not None else None,
+        link.target.xpos if link.target.xlabel is not None else None,
     )
 
 
-def _label_svg(text: str, cx: float, cy: float, background: bool = True) -> str:
-    """Draw a text centered on a point, optionally over a white background."""
-    w, h = text_size(text)
-    rect = (
-        f'<rect x="{cx - w / 2 - 3:g}" y="{cy - h / 2 - 1:g}" width="{w + 6:g}" '
-        f'height="{h + 2:g}" fill="white"/>'
-        if background
+def _all_node_rects(lay: Layout) -> list[Rect]:
+    """Rectangles of all the nodes and of their external labels."""
+    return [r for n, (x, y, s) in lay.placed.items() for r in node_rects(n, s, x, y)]
+
+
+def _label_svg(label: PlacedLabel) -> str:
+    """Draw a label of a link; a middle label hides the line under it."""
+    r = label.rect
+    background = (
+        f'<rect x="{r[0]:g}" y="{r[1]:g}" width="{r[2] - r[0]:g}" height="{r[3] - r[1]:g}" '
+        f'fill="white"/>'
+        if label.kind == "label"
         else ""
     )
-    return rect + text_svg(text, cx, cy)
+    return background + text_svg(label.text, *label.center)
 
 
-def _link_svg(
-    link: Link,
-    pts: list[Point],
-    radius: float,
-    nodes: Sequence[Rect],
-    segments: Sequence[Segment],
-) -> tuple[str, list[Point]]:
-    """Draw a link: its path, its decorations and its labels.
-
-    Returns:
-        The SVG of the link, and the points that the drawing must contain.
-    """
+def _link_svg(link: Link, pts: list[Point], labels: list[PlacedLabel], radius: float) -> str:
+    """Draw a link: its path, its decorations and its labels."""
     out = [f'<path d="{rounded_path(pts, radius)}" fill="none" stroke="black"/>']
-    bounds = list(pts)
     if link.start:
         out.append(link.start(pts[0], _unit(pts[0], pts[1])))
     if link.end:
         out.append(link.end(pts[-1], _unit(pts[-1], pts[-2])))
-    if link.label:
-        lx, ly = label_position(pts)
-        out.append(_label_svg(link.label, lx, ly))
-    for text, p, q, decorated in (
-        (link.start_label, pts[0], pts[1], link.start is not None),
-        (link.end_label, pts[-1], pts[-2], link.end is not None),
-    ):
-        if text:
-            (cx, cy), r = place_end_label(text, p, _unit(p, q), nodes, segments, decorated)
-            out.append(_label_svg(text, cx, cy, background=False))
-            bounds += [(r[0], r[1]), (r[2], r[3])]
-    return "".join(out), bounds
-
-
-def _shape_rect(placed_node) -> Rect:
-    """Rectangle of a placed node, without its external label."""
-    x, y, shape = placed_node
-    return (x - shape.width / 2, y - shape.height / 2, x + shape.width / 2, y + shape.height / 2)
+    out += [_label_svg(lb) for lb in labels]
+    return "".join(out)
 
 
 def _frame_rects(g: Graph, boxes: dict[Node, Rect]) -> dict[Frame, Rect]:
@@ -131,12 +136,72 @@ def _boxes(lay: Layout) -> dict[Node, Rect]:
     return boxes
 
 
-def _layout_and_route(g: Graph) -> tuple[Layout, dict[Node, Rect], list[list[Point]]]:
+@dataclass
+class Drawing:
+    """Layout and routing of a graph.
+
+    Attributes:
+        layout: Position of the nodes and of the grid.
+        boxes: Footprint of each node, external label included.
+        paths: Points of the path of each link, in the order of the links.
+        labels: Placed labels of each link, in the order of the links.
+    """
+
+    layout: Layout
+    boxes: dict[Node, Rect]
+    paths: list[list[Point]]
+    labels: list[list[PlacedLabel]]
+
+
+def _label_rooms(
+    paths: list[list[Point]], labels: list[list[PlacedLabel]], cfg: Routing
+) -> list[LabelRoom]:
+    """The labels of the links, with the room to keep around them.
+
+    Along its segment, a middle label keeps room for some visible line and for an
+    end decoration; elsewhere, the labels keep the clearance of the links.
+    """
+    rooms: list[LabelRoom] = []
+    for pts, placed in zip(paths, labels, strict=True):
+        for lb in placed:
+            mx = my = cfg.clear
+            if lb.host is not None:
+                (_, ay), (_, by) = pts[lb.host], pts[lb.host + 1]
+                along = max(cfg.clear, VISIBLE + ARROW)
+                mx, my = (along, cfg.clear) if ay == by else (cfg.clear, along)
+            rooms.append((lb.rect, mx, my))
+    return rooms
+
+
+def _stretches(
+    g: Graph, paths: list[list[Point]], labels: list[list[PlacedLabel]]
+) -> list[Stretch]:
+    """The segments too short for their middle label, with the length they need."""
+    out: list[Stretch] = []
+    for lk, pts, placed in zip(g.links, paths, labels, strict=True):
+        rooms = end_rooms(pts, placed, lk.start is not None, lk.end is not None)
+        for lb in placed:
+            if lb.host is None:
+                continue
+            missing = shortage(pts, lb, rooms)
+            if missing > 0:
+                a, b = pts[lb.host], pts[lb.host + 1]
+                out.append((a, b, abs(b[0] - a[0]) + abs(b[1] - a[1]) + missing))
+    return out
+
+
+def _grow(needs: Pairs, current: Pairs) -> Pairs:
+    """The needs that exceed the current minimum distances."""
+    return {k: v for k, v in needs.items() if v > current.get(k, 0) + 1e-6}
+
+
+def _layout_and_route(g: Graph) -> Drawing:
     """Compute the layout and the routing, iteratively.
 
-    The links are first routed with a minimal clearance. Wherever they pass close to
-    a node, the rows and columns of the grid are moved apart (distances only
-    grow). Once the grid is stable, the final routing is computed.
+    The links are first routed with a minimal clearance, and their labels placed.
+    Wherever links or labels come close to a node, the rows and columns of the grid
+    are moved apart (distances only grow). Once the grid is stable, the final
+    routing is computed.
     """
     row_min: Pairs = {}
     col_min: Pairs = {}
@@ -144,24 +209,31 @@ def _layout_and_route(g: Graph) -> tuple[Layout, dict[Node, Rect], list[list[Poi
         lay = layout(g, row_min, col_min)
         boxes = _boxes(lay)
         draft = route_all(
-            [_request(lk, lay.placed, boxes) for lk in g.links],
+            [_request(lk, lay) for lk in g.links],
             g.routing,
+            _all_node_rects(lay),
             min(RELAXED_CLEAR, g.routing.clear),
         )
-        rows, cols = clearance_needs(lay, boxes, draft, g.routing)
-        grown_r = {k: v for k, v in rows.items() if v > row_min.get(k, 0) + 1e-6}
-        grown_c = {k: v for k, v in cols.items() if v > col_min.get(k, 0) + 1e-6}
+        rows, cols = clearance_needs(lay, boxes, draft.paths, g.routing)
+        label_rows, label_cols = label_needs(
+            lay, boxes, _label_rooms(draft.paths, draft.labels, g.routing)
+        )
+        stretch_rows, stretch_cols = stretch_needs(lay, _stretches(g, draft.paths, draft.labels))
+        for needs, extra in ((rows, label_rows), (rows, stretch_rows)):
+            for k, v in extra.items():
+                needs[k] = max(needs.get(k, 0.0), v)
+        for needs, extra in ((cols, label_cols), (cols, stretch_cols)):
+            for k, v in extra.items():
+                needs[k] = max(needs.get(k, 0.0), v)
+        grown_r, grown_c = _grow(rows, row_min), _grow(cols, col_min)
         if not grown_r and not grown_c:
             break
         row_min = {**row_min, **grown_r}
         col_min = {**col_min, **grown_c}
     lay = layout(g, row_min, col_min)
     boxes = _boxes(lay)
-    fallbacks: set[int] = set()
-    paths = route_all(
-        [_request(lk, lay.placed, boxes) for lk in g.links], g.routing, None, fallbacks
-    )
-    for i in sorted(fallbacks):
+    routed = route_all([_request(lk, lay) for lk in g.links], g.routing, _all_node_rects(lay))
+    for i in sorted(routed.fallbacks):
         lk = g.links[i]
         warnings.warn(
             f"no route around the nodes was found for the link from {describe(lk.source)} "
@@ -169,7 +241,7 @@ def _layout_and_route(g: Graph) -> tuple[Layout, dict[Node, Rect], list[list[Poi
             RoutingWarning,
             skip_file_prefixes=(str(Path(__file__).parent),),
         )
-    return lay, boxes, paths
+    return Drawing(lay, boxes, routed.paths, routed.labels)
 
 
 def render(g: Graph) -> str:
@@ -186,12 +258,12 @@ def render(g: Graph) -> str:
             :mod:`node_graph.validate`.
     """
     check_graph(g)
-    lay, boxes, paths = _layout_and_route(g)
-    placed = lay.placed
-    segments = [seg for pts in paths for seg in itertools.pairwise(pts)]
+    drawing = _layout_and_route(g)
+    boxes = drawing.boxes
+    placed = drawing.layout.placed
     links = [
-        _link_svg(lk, pts, g.routing.radius, list(boxes.values()), segments)
-        for lk, pts in zip(g.links, paths, strict=True)
+        _link_svg(lk, pts, labels, g.routing.radius)
+        for lk, pts, labels in zip(g.links, drawing.paths, drawing.labels, strict=True)
     ]
     rects = _frame_rects(g, boxes)
     check_frames(g, boxes, rects)
@@ -205,18 +277,14 @@ def render(g: Graph) -> str:
     # the drawing of a frame can extend beyond its rectangle (band, label)
     xs += [v for f, r in rects.items() for v in (r[0] - drawings[f].left, r[2])]
     ys += [v for f, r in rects.items() for v in (r[1] - drawings[f].top, r[3])]
-    for _, pts in links:
-        xs += [p[0] for p in pts]
-        ys += [p[1] for p in pts]
+    for pts, labels in zip(drawing.paths, drawing.labels, strict=True):
+        xs += [p[0] for p in pts] + [v for lb in labels for v in (lb.rect[0], lb.rect[2])]
+        ys += [p[1] for p in pts] + [v for lb in labels for v in (lb.rect[1], lb.rect[3])]
     x0, y0 = min(xs, default=0) - g.margin, min(ys, default=0) - g.margin
     w, h = max(xs, default=0) + g.margin - x0, max(ys, default=0) + g.margin - y0
     frames = "".join(d.svg for d in drawings.values())
     body = "".join(s.draw(x, y) + xlabel_svg(n, s, x, y) for n, (x, y, s) in placed.items())
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:g}" height="{h:g}" '
-        f'viewBox="{x0:g} {y0:g} {w:g} {h:g}">'
-        + frames
-        + "".join(svg for svg, _ in links)
-        + body
-        + "</svg>\n"
+        f'viewBox="{x0:g} {y0:g} {w:g} {h:g}">' + frames + "".join(links) + body + "</svg>\n"
     )
