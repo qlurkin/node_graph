@@ -1,0 +1,108 @@
+"""Reference diagrams used by the tests.
+
+Each scene builds a graph with the public API and returns it. They are copies of
+the example scripts, frozen here so that editing the examples does not change the
+tests.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from node_graph import Direction, Frame, graph, link, node
+from node_graph.arrows import arrow
+from node_graph.bpmn import end, flow, pool, sequence, start, task, xor_gate
+from node_graph.core import Graph, current
+from node_graph.decorations import diamond, rounded_box
+from node_graph.frames import solid
+
+
+def basic() -> Graph:
+    """Frame, diamond, external label, forced sides, link labels."""
+    graph(gap=100)
+    with Frame(label="Titre", decoration=solid, padding_top=40):
+        a = node(content="A", decoration=rounded_box(8))
+        b = node(content="B", decoration=diamond, xlabel="un label", xpos=Direction.WEST).delta(
+            a, drow=1, dcol=1
+        )
+        c = node(content="C").below(b)
+        d = node(content="D").right_of(b)
+    link(a, b, start=None, end=arrow, start_dir=Direction.EAST, end_dir=Direction.NORTH)
+    link(b, c, label="relation", start=arrow, end=arrow)
+    link(b, d, end=arrow)
+    return current()
+
+
+def bpmn_pool() -> Graph:
+    """BPMN pool with two lanes."""
+    graph()
+    with pool("Pool Name") as p:
+        with p.lane("Lane 1"):
+            s = start()
+            a = xor_gate().right_of(s)
+            b = task("Action 2").right_of(a)
+        with p.lane("Lane 2"):
+            c = task("Action 3").below(a)
+            d = task("Action 4").right_of(c)
+            e = end().right_of(d)
+    sequence(s, a, b, d, e)
+    sequence(a, c, d)
+    return current()
+
+
+def bubble_sort() -> Graph:
+    """BPMN flowchart with loops back, formatted text and end labels.
+
+    The ``x6 -> x1`` link must go around the whole diagram: it once crossed other
+    links at points where the crossings were not counted.
+    """
+    graph()
+    s = start()
+    x1 = xor_gate().right_of(s)
+    t1 = task("Mettre 0\ndans `i`").right_of(x1)
+    t2 = task("Mettre 0\ndans `compteur`").right_of(t1)
+    x2 = xor_gate().right_of(t2)
+    x3 = xor_gate(
+        xlabel="L'élément `i` est\nplus grand que celui\nqui le suit ?", xpos=Direction.SOUTH
+    ).right_of(x2)
+    t3 = task("Échanger\nl'élément `i`\net le suivant").right_of(x3, amount=2)
+    t4 = task("Incrémenter\n`compteur` de 1").right_of(t3)
+    x4 = xor_gate().right_of(t4)
+    x5 = xor_gate(
+        xlabel="L'élément `i` est\nle dernier de\nla liste ?", xpos=Direction.SOUTH
+    ).right_of(x4)
+    x6 = xor_gate(xlabel="`compteur` est\négal à 0").right_of(x5)
+    e = end().right_of(x6)
+    t5 = task("passer `i` à\nl'élément suivant").above(t4)
+    sequence(s, x1, t1, t2, x2, x3)
+    flow(x3, t3, start_label="oui")
+    sequence(t3, t4, x4, x5)
+    flow(x5, x6, start_label="oui")
+    flow(x6, e, start_label="oui")
+    flow(x3, x4, start_label="non")
+    flow(x5, t5, start_label="non")
+    flow(t5, x2)
+    flow(x6, x1, start_label="non")
+    return current()
+
+
+def formatting() -> Graph:
+    """Formatted text everywhere: nodes, external labels, links, frame."""
+    graph(gap=40)
+    with Frame(label="**Formatted** frame"):
+        a = node(
+            "**Bold** and *italic*\n__underline__ and `code()`",
+            decoration=rounded_box(8),
+            xlabel="*xlabel*",
+        )
+        b = node("plain `x = 1`", decoration=rounded_box(8)).right_of(a)
+    link(a, b, label="**label**", end=arrow, end_label="`end`")
+    return current()
+
+
+SCENES: dict[str, Callable[[], Graph]] = {
+    "basic": basic,
+    "bpmn_pool": bpmn_pool,
+    "bubble_sort": bubble_sort,
+    "formatting": formatting,
+}
