@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import pytest
 
-from node_graph.text import CHAR_WIDTH, LINE_HEIGHT, Span, parse, text_size, text_svg
+from node_graph.text import (
+    FONT_SIZE,
+    LINE_HEIGHT,
+    MONO_FAMILY,
+    Span,
+    char_width,
+    parse,
+    text_size,
+    text_svg,
+)
 
 
 def styles(text: str) -> list[list[tuple[str, ...]]]:
@@ -58,13 +67,14 @@ def test_empty_lines() -> None:
 
 
 def test_size_ignores_markers() -> None:
-    assert text_size("*abc*") == text_size("abc") == (3 * CHAR_WIDTH, LINE_HEIGHT)
+    assert text_size("*abc*") == text_size("abc")
+    assert text_size("abc")[1] == LINE_HEIGHT
 
 
 def test_size_of_styles() -> None:
     assert text_size("**abc**")[0] > text_size("abc")[0]
     assert text_size("`abc`")[0] > text_size("abc")[0]
-    assert text_size("a\nbcd") == (3 * CHAR_WIDTH, 2 * LINE_HEIGHT)
+    assert text_size("a\nbcd") == (text_size("bcd")[0], 2 * LINE_HEIGHT)
 
 
 def test_svg_plain_text_has_no_tspan() -> None:
@@ -77,7 +87,7 @@ def test_svg_styles() -> None:
     assert '<tspan font-weight="bold">b</tspan>' in svg
     assert '<tspan font-style="italic">i</tspan>' in svg
     assert '<tspan text-decoration="underline">u</tspan>' in svg
-    assert '<tspan font-family="monospace">c</tspan>' in svg
+    assert f'<tspan font-family="{MONO_FAMILY}">c</tspan>' in svg
     assert "&lt;x&gt;" in svg
 
 
@@ -89,3 +99,48 @@ def test_svg_lines_are_centered() -> None:
 
 def test_svg_rotation() -> None:
     assert 'transform="rotate(-90 5 7)"' in text_svg("a", 5, 7, rotate=True)
+
+
+def test_char_widths_follow_the_font() -> None:
+    # Helvetica / Arial advance widths, in thousandths of an em
+    assert char_width("i") == 222
+    assert char_width("W") == 944
+    assert char_width("m") == 833
+    assert char_width("b") == 556
+    assert char_width("b", bold=True) == 611
+    assert char_width("î") == 278  # not the width of "i"
+
+
+def test_narrow_and_wide_letters() -> None:
+    assert text_size("iiiiiiiiii")[0] < text_size("WWWWWWWWWW")[0] / 3
+
+
+def test_width_in_pixels() -> None:
+    assert text_size("W")[0] == 944 * FONT_SIZE / 1000
+
+
+def test_missing_characters_use_their_base_letter() -> None:
+    assert char_width("ŝ") == char_width("s")
+    assert char_width("Ŵ", bold=True) == char_width("W", bold=True)
+
+
+def test_zero_width_characters() -> None:
+    assert char_width("\u0301") == 0  # combining acute accent
+    assert char_width("\u200b") == 0  # zero width space
+    assert text_size("e\u0301")[0] == text_size("e")[0]
+
+
+def test_wide_characters() -> None:
+    assert char_width("日") == 1000
+    assert char_width("😀") == 1000
+    assert char_width("日", code=True) == 2 * char_width("a", code=True)
+
+
+def test_code_is_monospace() -> None:
+    assert char_width("i", code=True) == char_width("W", code=True)
+
+
+def test_spaces_are_preserved() -> None:
+    # the width counts every space: the SVG must not collapse them
+    assert text_size("a  b")[0] > text_size("a b")[0]
+    assert 'xml:space="preserve"' in text_svg("a  b", 0, 0)

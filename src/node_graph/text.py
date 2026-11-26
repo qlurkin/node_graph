@@ -17,14 +17,101 @@ marker is kept as plain text. A backslash escapes a marker character:
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, replace
+from functools import cache
 from xml.sax.saxutils import escape
 
 FONT_SIZE = 14
 LINE_HEIGHT = 18
-CHAR_WIDTH = 8
-BOLD_WIDTH = 8.8
-CODE_WIDTH = 0.6 * FONT_SIZE  # usual advance of a monospace font
+# The widths below are those of these fonts, which are metric-compatible: the text
+# is measured as it is drawn on macOS (Helvetica), Windows (Arial) and Linux
+# (Liberation Sans).
+FONT_FAMILY = "Helvetica, Arial, 'Liberation Sans', sans-serif"
+MONO_FAMILY = "Menlo, 'DejaVu Sans Mono', Consolas, monospace"
+MONO_WIDTH = 602  # advance of every character of Menlo and DejaVu Sans Mono
+WIDE_WIDTH = 1000  # East Asian wide characters, emoji
+
+# Advance widths, in thousandths of an em, of Arial / Helvetica (metric-compatible
+# with Liberation Sans), regular and bold, for the characters of _CHARS: ASCII,
+# Latin-1, the French ligatures and common punctuation. Generated from the font
+# files; italic has the same widths as regular.
+# fmt: off
+_CHARS = "".join(map(chr, [
+    *range(0x20, 0x7F),  # ASCII
+    *range(0xA0, 0x100),  # Latin-1
+    0x152, 0x153,  # OE, oe ligatures
+    0x2013, 0x2014,  # en dash, em dash
+    0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E,  # typographic quotes
+    0x2020, 0x2021, 0x2022, 0x2026, 0x2030,  # daggers, bullet, ellipsis, per mille
+    0x2039, 0x203A, 0x20AC, 0x2122, 0x2212,  # angle quotes, euro, TM, minus
+]))
+_REGULAR = (
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 278,
+    333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 552, 400,
+    549, 333, 333, 333, 576, 537, 333, 333, 333, 365, 556, 834, 834, 834, 611, 667,
+    667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278, 722,
+    722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611, 556,
+    556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278, 556,
+    556, 556, 556, 556, 556, 556, 549, 611, 556, 556, 556, 556, 500, 556, 500, 1000,
+    944, 556, 1000, 222, 222, 222, 333, 333, 333, 556, 556, 350, 1000, 1000, 333, 333,
+    556, 1000, 584,
+)
+_BOLD = (
+    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+    975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+    333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
+    611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584, 278,
+    333, 556, 556, 556, 556, 280, 556, 333, 737, 370, 556, 584, 333, 737, 552, 400,
+    549, 333, 333, 333, 576, 556, 333, 333, 333, 365, 556, 834, 834, 834, 611, 722,
+    722, 722, 722, 722, 722, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278, 722,
+    722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611, 556,
+    556, 556, 556, 556, 556, 889, 556, 556, 556, 556, 556, 278, 278, 278, 278, 611,
+    611, 611, 611, 611, 611, 611, 549, 611, 611, 611, 611, 611, 556, 611, 556, 1000,
+    944, 556, 1000, 278, 278, 278, 500, 500, 500, 556, 556, 350, 1000, 1000, 333, 333,
+    556, 1000, 584,
+)
+# fmt: on
+_WIDTHS = dict(zip(_CHARS, zip(_REGULAR, _BOLD, strict=True), strict=True))
+
+
+@cache
+def char_width(ch: str, bold: bool = False, code: bool = False) -> int:
+    """Estimate the advance width of a character, in thousandths of an em.
+
+    Characters missing from the table are measured as their base character
+    (``ŝ`` as ``s``); combining marks and other zero-width characters take no room,
+    East Asian wide characters and emoji take a full em (two cells in code).
+
+    Args:
+        ch: The character.
+        bold: Whether it is bold.
+        code: Whether it is in a code span (monospace).
+
+    Returns:
+        The estimated width.
+    """
+    if unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+        return 0
+    wide = unicodedata.east_asian_width(ch) in ("W", "F")
+    if code:
+        return 2 * MONO_WIDTH if wide else MONO_WIDTH
+    if wide:
+        return WIDE_WIDTH
+    widths = _WIDTHS.get(ch)
+    if widths is None:
+        base = unicodedata.normalize("NFD", ch)[0]
+        widths = _WIDTHS.get(base) or _WIDTHS.get(" " if ch.isspace() else "n")
+        assert widths is not None
+    return widths[bold]
+
 
 ESCAPABLE = "\\*_`"
 MARKS = (("**", "bold"), ("__", "underline"), ("*", "italic"))
@@ -42,9 +129,9 @@ class Span:
 
     @property
     def width(self) -> float:
-        """Estimated width of the run."""
-        per_char = CODE_WIDTH if self.code else BOLD_WIDTH if self.bold else CHAR_WIDTH
-        return len(self.text) * per_char
+        """Estimated width of the run, for a font of ``FONT_SIZE``."""
+        units = sum(char_width(ch, self.bold, self.code) for ch in self.text)
+        return units * FONT_SIZE / 1000
 
 
 def _opens(s: str, i: int, mark: str) -> bool:
@@ -162,7 +249,7 @@ def _span_svg(span: Span) -> str:
     if span.underline:
         attrs.append('text-decoration="underline"')
     if span.code:
-        attrs.append('font-family="monospace"')
+        attrs.append(f'font-family="{MONO_FAMILY}"')
     if not attrs:
         return escape(span.text)
     return f"<tspan {' '.join(attrs)}>{escape(span.text)}</tspan>"
@@ -187,10 +274,13 @@ def text_svg(text: str, x: float, y: float, anchor: str = "middle", rotate: bool
     lines = parse(text)
     top = y - (len(lines) - 1) * LINE_HEIGHT / 2
     transform = f' transform="rotate(-90 {x:g} {y:g})"' if rotate else ""
+    attrs = (
+        f'text-anchor="{anchor}" dominant-baseline="central" font-family="{FONT_FAMILY}" '
+        f'font-size="{FONT_SIZE}" xml:space="preserve"{transform}'
+    )
     return "".join(
-        f'<text x="{x:g}" y="{top + i * LINE_HEIGHT:g}" text-anchor="{anchor}" '
-        f'dominant-baseline="central" font-family="sans-serif" '
-        f'font-size="{FONT_SIZE}"{transform}>{"".join(_span_svg(s) for s in line)}</text>'
+        f'<text x="{x:g}" y="{top + i * LINE_HEIGHT:g}" {attrs}>'
+        f"{''.join(_span_svg(s) for s in line)}</text>"
         for i, line in enumerate(lines)
         if line
     )

@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from .core import Decoration, Shape
-from .text import CHAR_WIDTH, FONT_SIZE, LINE_HEIGHT, text_size, text_svg
+from .text import FONT_SIZE, LINE_HEIGHT, text_size, text_svg
 
 __all__ = [
-    "CHAR_WIDTH",
     "FONT_SIZE",
     "LINE_HEIGHT",
     "PADDING",
