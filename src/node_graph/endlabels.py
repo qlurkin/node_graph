@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .core import Point, Rect
-from .decorations import text_size
+from .text import text_size
 
 ALONG_DECORATED = 12  # distance from the end of the link, along it, with an end decoration
 ALONG_PLAIN = 3  # same, without a decoration

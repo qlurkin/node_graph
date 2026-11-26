@@ -9,14 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Self
-from xml.sax.saxutils import escape
 
 from .core import FrameDecoration, FrameDrawing, Rect, current
-from .decorations import FONT_SIZE, text_size
+from .text import text_size, text_svg
 
 
 def text_label(text: str, x: float, y: float, anchor: str = "start", rotate: bool = False) -> str:
-    """Draw a text label.
+    """Draw a formatted text label.
 
     Args:
         text: The text.
@@ -29,11 +28,7 @@ def text_label(text: str, x: float, y: float, anchor: str = "start", rotate: boo
     Returns:
         The SVG of the text.
     """
-    transform = f' transform="rotate(-90 {x:g} {y:g})"' if rotate else ""
-    return (
-        f'<text x="{x:g}" y="{y:g}" text-anchor="{anchor}" dominant-baseline="central" '
-        f'font-family="sans-serif" font-size="{FONT_SIZE}"{transform}>{escape(text)}</text>'
-    )
+    return text_svg(text, x, y, anchor, rotate)
 
 
 def outline(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:

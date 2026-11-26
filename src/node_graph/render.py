@@ -5,17 +5,16 @@ from __future__ import annotations
 import itertools
 from collections.abc import Sequence
 from math import hypot
-from xml.sax.saxutils import escape
 
 from .channels import Pairs, clearance_needs
 from .core import Graph, Link, Node, Point, Rect
-from .decorations import FONT_SIZE, text_size
 from .endlabels import place_end_label
 from .frames import Frame
 from .labels import extents, xlabel_svg
 from .layout import Layout, layout
 from .routing import Request, label_position, rounded_path, route_all
 from .search import Segment
+from .text import text_size, text_svg
 
 
 def _unit(a: Point, b: Point) -> Point:
@@ -45,10 +44,7 @@ def _label_svg(text: str, cx: float, cy: float, background: bool = True) -> str:
         if background
         else ""
     )
-    return (
-        rect + f'<text x="{cx:g}" y="{cy:g}" text-anchor="middle" dominant-baseline="central" '
-        f'font-family="sans-serif" font-size="{FONT_SIZE}">{escape(text)}</text>'
-    )
+    return rect + text_svg(text, cx, cy)
 
 
 def _link_svg(

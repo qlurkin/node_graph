@@ -14,6 +14,10 @@ Typical usage::
 The functions of this module operate on a *current graph* that is created by
 :func:`graph`. Nodes are placed on a grid of rows and columns; their actual
 coordinates are computed when the graph is saved.
+
+Every text (node contents, labels, frame labels) accepts inline formatting:
+``**bold**``, ``*italic*``, ``__underline__`` and ```code```. See
+:mod:`node_graph.text`.
 """
 
 from __future__ import annotations

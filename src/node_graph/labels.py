@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .core import Node, Point, Shape
-from .decorations import text_size, text_svg
+from .text import text_size, text_svg
 
 
 @dataclass

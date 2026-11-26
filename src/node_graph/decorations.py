@@ -2,50 +2,24 @@
 
 from __future__ import annotations
 
-from xml.sax.saxutils import escape
-
 from .core import Decoration, Shape
+from .text import CHAR_WIDTH, FONT_SIZE, LINE_HEIGHT, text_size, text_svg
 
-FONT_SIZE = 14
-LINE_HEIGHT = 18
-CHAR_WIDTH = 8
+__all__ = [
+    "CHAR_WIDTH",
+    "FONT_SIZE",
+    "LINE_HEIGHT",
+    "PADDING",
+    "box",
+    "diamond",
+    "ellipse",
+    "plain",
+    "rounded_box",
+    "text_size",
+    "text_svg",
+]
+
 PADDING = 10
-
-
-def text_size(content: str) -> tuple[float, float]:
-    r"""Estimate the size of a (possibly multi-line) text.
-
-    The estimation uses a fixed character width.
-
-    Args:
-        content: The text. Lines are separated by ``"\n"``.
-
-    Returns:
-        The estimated ``(width, height)``.
-    """
-    lines = content.split("\n")
-    return (max(len(line) for line in lines) * CHAR_WIDTH, len(lines) * LINE_HEIGHT)
-
-
-def text_svg(content: str, cx: float, cy: float) -> str:
-    r"""Draw a (possibly multi-line) text centered on a point.
-
-    Args:
-        content: The text. Lines are separated by ``"\n"``.
-        cx: X coordinate of the center.
-        cy: Y coordinate of the center.
-
-    Returns:
-        The SVG of the text.
-    """
-    lines = content.split("\n")
-    top = cy - len(lines) * LINE_HEIGHT / 2 + LINE_HEIGHT / 2
-    return "".join(
-        f'<text x="{cx:g}" y="{top + i * LINE_HEIGHT:g}" text-anchor="middle" '
-        f'dominant-baseline="central" font-family="sans-serif" '
-        f'font-size="{FONT_SIZE}">{escape(line)}</text>'
-        for i, line in enumerate(lines)
-    )
 
 
 def plain(content: str) -> Shape:
