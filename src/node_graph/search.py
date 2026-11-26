@@ -35,6 +35,27 @@ def _coords(edges: list[float], extra: list[float], pivots: list[float]) -> list
     return sorted({_key(v) for v in [*base, *mids, *extra]})
 
 
+def corners(segs: Sequence[Segment]) -> set[Point]:
+    """Find the corners of some links: points where a horizontal and a vertical segment end.
+
+    Crossings are only detected strictly inside segments. A link that reaches such a
+    corner without overlapping either of its legs just touches the other link, which
+    looks like a crossing once the corners are rounded: it must be counted as one.
+
+    Args:
+        segs: Segments of the links.
+
+    Returns:
+        The corners, with rounded coordinates.
+    """
+    h_ends: set[Point] = set()
+    v_ends: set[Point] = set()
+    for a, b in segs:
+        ends = h_ends if a[1] == b[1] else v_ends
+        ends.update((_key(p[0]), _key(p[1])) for p in (a, b))
+    return h_ends & v_ends
+
+
 def _inside(p: Point, r: Rect) -> bool:
     """Whether a point is strictly inside a rectangle."""
     return r[0] + EPS < p[0] < r[2] - EPS and r[1] + EPS < p[1] < r[3] - EPS
@@ -123,6 +144,7 @@ def find_path(
             used_h.setdefault(yi[_key(y0)], []).append((min(x0, x1), max(x0, x1)))
         elif x0 == x1:
             used_v.setdefault(xi[_key(x0)], []).append((min(y0, y1), max(y0, y1)))
+    used_corners = {(xi[x], yi[y]) for x, y in corners(used)}
 
     mid_x, mid_y = (s[0] + e[0]) / 2, (s[1] + e[1]) / 2
     edge_cache: dict[int, float] = {}
@@ -145,7 +167,9 @@ def find_path(
             xa, xb, yy = xs[x], xs[nxt], ys[y]
             lo, hi = min(xa, xb), max(xa, xb)
             overlap = sum(max(0.0, min(hi, b) - max(lo, a)) for a, b in used_h.get(y, ()))
-            crossing = any(a + EPS < yy < b - EPS for a, b in used_v.get(nxt, ()))
+            crossing = (nxt, y) in used_corners or any(
+                a + EPS < yy < b - EPS for a, b in used_v.get(nxt, ())
+            )
             length, centered = hi - lo, abs(yy - mid_y)
         else:
             nxt = y + 1 if nd == 2 else y - 1
@@ -154,7 +178,9 @@ def find_path(
             ya, yb, xx = ys[y], ys[nxt], xs[x]
             lo, hi = min(ya, yb), max(ya, yb)
             overlap = sum(max(0.0, min(hi, b) - max(lo, a)) for a, b in used_v.get(x, ()))
-            crossing = any(a + EPS < xx < b - EPS for a, b in used_h.get(nxt, ()))
+            crossing = (x, nxt) in used_corners or any(
+                a + EPS < xx < b - EPS for a, b in used_h.get(nxt, ())
+            )
             length, centered = hi - lo, abs(xx - mid_x)
         cost = length + CENTER * centered + cfg.overlap * overlap
         return cost + cfg.cross if crossing else cost

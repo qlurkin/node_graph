@@ -8,7 +8,7 @@ from math import hypot
 from typing import NamedTuple
 
 from .core import Direction, Point, Rect, Routing
-from .search import Segment, find_path
+from .search import Segment, corners, find_path
 
 
 def anchor_point(center: Point, size: Point, a: Direction) -> Point:
@@ -50,7 +50,14 @@ def _offset(p: Point, a: Direction, d: float) -> Point:
 
 
 def _simplify(pts: list[Point]) -> list[Point]:
-    """Remove duplicate points and intermediate points of straight lines."""
+    """Remove duplicate points and intermediate points of straight lines.
+
+    The coordinates are first rounded like those of the search grid. Otherwise,
+    floating point noise (``1102.6000000000001`` vs ``1102.6``) keeps a useless
+    vertex in the middle of a straight line, and another link can cross the line
+    exactly at that vertex without the crossing being counted.
+    """
+    pts = [(round(x, 3), round(y, 3)) for x, y in pts]
     dedup = [p for i, p in enumerate(pts) if i == 0 or p != pts[i - 1]]
 
     def collinear(a: Point, b: Point, c: Point) -> bool:
@@ -208,7 +215,7 @@ def segments(pts: list[Point]) -> list[Segment]:
 
 
 def conflicts(pts: list[Point], others: Sequence[Segment]) -> int:
-    """Count the crossings and overlaps between a path and some segments."""
+    """Count the crossings, overlaps and corner touches between a path and some segments."""
 
     def pair(a: Segment, b: Segment) -> int:
         (ax0, ay0), (ax1, ay1) = a
@@ -225,7 +232,12 @@ def conflicts(pts: list[Point], others: Sequence[Segment]) -> int:
         )
         return int(min(hx0, hx1) < vx < max(hx0, hx1) and min(vy0, vy1) < hy < max(vy0, vy1))
 
-    return sum(pair(a, b) for a in segments(pts) for b in others)
+    def on(c: Point, seg: Segment) -> bool:
+        (x0, y0), (x1, y1) = seg
+        return min(x0, x1) <= c[0] <= max(x0, x1) and min(y0, y1) <= c[1] <= max(y0, y1)
+
+    touches = sum(any(on(c, seg) for seg in segments(pts)) for c in corners(others))
+    return sum(pair(a, b) for a in segments(pts) for b in others) + touches
 
 
 def _candidates(given: Direction | None, natural: Direction) -> list[Direction]:
