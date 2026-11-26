@@ -51,9 +51,16 @@ def outline(label: str | None, x: float, y: float, w: float, h: float) -> FrameD
     """
     attrs = resolve(Style(fill="none")).shape_attrs()
     svg = f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" {attrs}/>'
-    return FrameDrawing(
-        svg + (text_label(label, x, y - 10) if label else ""), top=20 if label else 0
-    )
+    return _titled(svg, label, x, y)
+
+
+def _titled(svg: str, label: str | None, x: float, y: float) -> FrameDrawing:
+    """Add a label above the top-left corner of a frame."""
+    if not label:
+        return FrameDrawing(svg)
+    tw, th = text_size(label)
+    title = (x, y - 10 - th / 2, x + tw, y - 10 + th / 2)
+    return FrameDrawing(svg + text_label(label, x, y - 10), top=20, reserved=(title,))
 
 
 def solid(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
@@ -82,7 +89,7 @@ def solid(label: str | None, x: float, y: float, w: float, h: float) -> FrameDra
         f'<rect x="{x:g}" y="{y:g}" width="{tab_w:g}" height="{tab_h:g}" '
         f"{resolve().shape_attrs()}/>" + text_label(label, x + tab_w / 2, y + tab_h / 2, "middle")
     )
-    return FrameDrawing(svg + tab)
+    return FrameDrawing(svg + tab, reserved=((x, y, x + tab_w, y + tab_h),))
 
 
 def dashed(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
@@ -100,9 +107,7 @@ def dashed(label: str | None, x: float, y: float, w: float, h: float) -> FrameDr
     """
     attrs = resolve(Style(fill="none", stroke="gray", dash="6 4")).shape_attrs()
     svg = f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" {attrs}/>'
-    return FrameDrawing(
-        svg + (text_label(label, x, y - 10) if label else ""), top=20 if label else 0
-    )
+    return _titled(svg, label, x, y)
 
 
 def lane(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
@@ -131,6 +136,7 @@ def lane(label: str | None, x: float, y: float, w: float, h: float) -> FrameDraw
     return FrameDrawing(
         svg + (text_label(label, x - band / 2, y + h / 2, "middle", rotate=True) if label else ""),
         left=band,
+        reserved=((x - band, y, x, y + h),),
     )
 
 

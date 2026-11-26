@@ -7,16 +7,26 @@ from dataclasses import dataclass
 from math import hypot
 from pathlib import Path
 
-from .channels import LabelRoom, Pairs, Stretch, clearance_needs, label_needs, stretch_needs
+from .channels import (
+    LabelRoom,
+    Pairs,
+    Pushable,
+    Stretch,
+    clearance_needs,
+    label_needs,
+    node_pushables,
+    stretch_needs,
+)
 from .core import FrameDrawing, Graph, Link, Node, Point, Rect, Routing, RoutingWarning
 from .frames import Frame
 from .labels import extents, node_rects, shape_rect, xlabel_rect, xlabel_svg
 from .layout import Layout, layout
 from .linklabels import ARROW, VISIBLE, LabelSpec, PlacedLabel, end_rooms, shortage
 from .routing import Request, rounded_path, route_all
+from .search import Segment
 from .style import drawing, element, resolve
 from .text import text_svg
-from .validate import check_frames, check_graph, describe
+from .validate import ancestors, check_frames, check_graph, describe
 
 
 def _unit(a: Point, b: Point) -> Point:
@@ -124,6 +134,47 @@ def _frame_rects(g: Graph, boxes: dict[Node, Rect]) -> dict[Frame, Rect]:
     return rects
 
 
+@dataclass
+class FrameObstacles:
+    """What the frames draw that the labels of the links must avoid.
+
+    Attributes:
+        reserved: Areas reserved by the frames: their labels, bands, ...
+        borders: Sides of their rectangles, band included.
+        sides: The sides of their rectangles, with the row or the column of the
+            grid each one moves with, for the layout to push them away from the
+            labels.
+    """
+
+    reserved: list[Rect]
+    borders: list[Segment]
+    sides: list[Pushable]
+
+
+def _frame_obstacles(g: Graph, boxes: dict[Node, Rect]) -> FrameObstacles:
+    """Compute what the frames draw that the labels of the links must avoid."""
+    reserved: list[Rect] = []
+    borders: set[Segment] = set()
+    sides: list[Pushable] = []
+    for f, r in _frame_rects(g, boxes).items():
+        d = f.decoration(f.label, r[0], r[1], r[2] - r[0], r[3] - r[1])
+        reserved += d.reserved
+        outer = (r[0] - d.left, r[1], r[2], r[3])
+        for x0, y0, x1, y1 in {r, outer}:
+            corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            borders.update(zip(corners, corners[1:] + corners[:1], strict=True))
+        inside = [n for n in g.nodes if f in ancestors(n.frame)]
+        rows, cols = [n.row for n in inside], [n.col for n in inside]
+        x0, y0, x1, y1 = outer
+        sides += [
+            ((x0, y0, x1, y0), min(rows), None),
+            ((x0, y1, x1, y1), max(rows), None),
+            ((x0, y0, x0, y1), None, min(cols)),
+            ((x1, y0, x1, y1), None, max(cols)),
+        ]
+    return FrameObstacles(reserved, sorted(borders), sides)
+
+
 MAX_RELAYOUTS = 3
 RELAXED_CLEAR = 1.0  # clearance of the draft routing (the final routing uses `clear`)
 
@@ -200,8 +251,9 @@ def _layout_and_route(g: Graph) -> Drawing:
     """Compute the layout and the routing, iteratively.
 
     The links are first routed with a minimal clearance, and their labels placed.
-    Wherever links, labels or frames come close to a node, or a frame needs more
-    room (see :meth:`Frame.room`), the rows and columns of the grid are moved apart
+    Wherever links, labels or frames come close to a node, labels to the sides of
+    a frame, or a frame needs more room (see :meth:`Frame.room`), the rows and
+    columns of the grid are moved apart
     (distances only grow). Once the grid is stable, the final routing is computed.
     The texts are measured in the font size of the graph.
     """
@@ -216,15 +268,19 @@ def _iterate(g: Graph) -> Drawing:
     for _ in range(MAX_RELAYOUTS):
         lay = layout(g, row_min, col_min)
         boxes = _boxes(lay)
+        frames = _frame_obstacles(g, boxes)
         draft = route_all(
             [_request(lk, lay) for lk in g.links],
             g.routing,
-            _all_node_rects(lay),
+            [*_all_node_rects(lay), *frames.reserved],
             min(RELAXED_CLEAR, g.routing.clear),
+            frames.borders,
         )
         rows, cols = clearance_needs(lay, boxes, draft.paths, g.routing)
         label_rows, label_cols = label_needs(
-            lay, boxes, _label_rooms(draft.paths, draft.labels, g.routing)
+            lay,
+            [*node_pushables(boxes), *frames.sides],
+            _label_rooms(draft.paths, draft.labels, g.routing),
         )
         stretch_rows, stretch_cols = stretch_needs(lay, _stretches(g, draft.paths, draft.labels))
         extras = [(label_rows, label_cols), (stretch_rows, stretch_cols)]
@@ -241,7 +297,13 @@ def _iterate(g: Graph) -> Drawing:
         col_min = {**col_min, **grown_c}
     lay = layout(g, row_min, col_min)
     boxes = _boxes(lay)
-    routed = route_all([_request(lk, lay) for lk in g.links], g.routing, _all_node_rects(lay))
+    frames = _frame_obstacles(g, boxes)
+    routed = route_all(
+        [_request(lk, lay) for lk in g.links],
+        g.routing,
+        [*_all_node_rects(lay), *frames.reserved],
+        borders=frames.borders,
+    )
     for i in sorted(routed.fallbacks):
         lk = g.links[i]
         warnings.warn(

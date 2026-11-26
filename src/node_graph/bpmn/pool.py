@@ -51,7 +51,7 @@ def _banded_rect(
     )
     if label:
         svg += text_label(label, x + band / 2, y + h / 2, "middle", rotate=True)
-    return FrameDrawing(svg)
+    return FrameDrawing(svg, reserved=((x, y, x + band, y + h),))
 
 
 def _pool_decoration(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:

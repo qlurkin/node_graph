@@ -156,19 +156,29 @@ def clearance_needs(
 LabelRoom = tuple[Rect, float, float]
 
 
+# Something the labels of the links push away: its rectangle, and the row and the
+# column it moves with (None: it cannot be pushed along that axis).
+Pushable = tuple[Rect, int | None, int | None]
+
+
+def node_pushables(boxes: dict[Node, Rect]) -> list[Pushable]:
+    """The nodes, which move with their row and their column."""
+    return [(b, n.row, n.col) for n, b in boxes.items()]
+
+
 def label_needs(
-    lay: Layout, boxes: dict[Node, Rect], labels: Sequence[LabelRoom]
+    lay: Layout, items: Sequence[Pushable], labels: Sequence[LabelRoom]
 ) -> tuple[Pairs, Pairs]:
     """Compute the distances to impose in the grid so that the labels of the links fit.
 
-    Every node too close to a label is pushed away from it, along the axis that
-    needs the smallest move: the rows (or columns) between the label and the node
-    are moved apart. A label pushed on both sides, like a label between two nodes
-    of the same row, asks for both moves at once.
+    Everything too close to a label (a node, a side of a frame) is pushed away
+    from it, along the axis that needs the smallest move: the rows (or columns)
+    between the label and the item are moved apart. A label pushed on both sides,
+    like a label between two nodes of the same row, asks for both moves at once.
 
     Args:
         lay: The current layout.
-        boxes: Footprint of each node.
+        items: What to push away from the labels.
         labels: The labels, with the room to keep around them.
 
     Returns:
@@ -182,15 +192,15 @@ def label_needs(
         # axis 0: rows (y), axis 1: columns (x)
         anchors = (_anchors(lay.rows, center[1]), _anchors(lay.cols, center[0]))
         pushes: dict[tuple[int, tuple[int, int]], list[float]] = {}
-        for n, b in boxes.items():
+        for b, row, col in items:
             if not (
                 r[0] - mx < b[2] and r[2] + mx > b[0] and r[1] - my < b[3] and r[3] + my > b[1]
             ):
                 continue
             options = []
-            for axis, (lo, hi, room, index) in enumerate(((1, 3, my, n.row), (0, 2, mx, n.col))):
+            for axis, (lo, hi, room, index) in enumerate(((1, 3, my, row), (0, 2, mx, col))):
                 a = anchors[axis]
-                if a is None:
+                if a is None or index is None:
                     continue
                 c = center[1 - axis]
                 if b[lo] >= c - EPS and a[0] < index:  # node after the label

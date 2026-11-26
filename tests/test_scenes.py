@@ -19,6 +19,7 @@ from node_graph.linklabels import end_rooms, hits, shortage
 from node_graph.render import _frame_rects, _layout_and_route, render
 from node_graph.routing import segments
 from node_graph.search import Segment
+from node_graph.style import drawing as style_of
 from node_graph.text import text_size
 from node_graph.validate import ancestors
 
@@ -190,6 +191,26 @@ def test_nodes_keep_clear_of_foreign_frames(scene: tuple[str, Graph]) -> None:
         for n, box in drawing.boxes.items():
             if f not in ancestors(n.frame):
                 assert not _overlap(box, outer), f"{n.content!r} is too close to {f.label!r}"
+
+
+def test_labels_avoid_frames(scene: tuple[str, Graph]) -> None:
+    _, g = scene
+    drawing, placed = _labels(g)
+    with style_of(g.style, g.font_size):
+        frames = [
+            (f, r, f.decoration(f.label, r[0], r[1], r[2] - r[0], r[3] - r[1]))
+            for f, r in _frame_rects(g, drawing.boxes).items()
+        ]
+    for i, lb in placed:
+        for f, r, d in frames:
+            for x0, y0, x1, y1 in (r, (r[0] - d.left, r[1], r[2], r[3])):
+                sides = [((x0, y0), (x1, y0)), ((x0, y1), (x1, y1))]
+                sides += [((x0, y0), (x0, y1)), ((x1, y0), (x1, y1))]
+                assert not any(hits(side, lb.rect) for side in sides), (
+                    f"{lb.text!r} of link {i} is on a side of {f.label!r}"
+                )
+            for area in d.reserved:
+                assert not _overlap(lb.rect, area), f"{lb.text!r} covers the label of {f.label!r}"
 
 
 def test_snapshot(scene: tuple[str, Graph], update_snapshots: bool) -> None:

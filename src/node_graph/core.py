@@ -79,11 +79,14 @@ class FrameDrawing:
         svg: SVG of the frame.
         left: How far the drawing extends beyond the left side of the frame rectangle.
         top: How far the drawing extends beyond the top side of the frame rectangle.
+        reserved: Areas of the drawing that the labels of the links must not cover:
+            its label, a band or a box that holds it.
     """
 
     svg: str
     left: float = 0
     top: float = 0
+    reserved: tuple[Rect, ...] = ()
 
 
 # A frame decoration takes (label, x, y, width, height) and returns a FrameDrawing.

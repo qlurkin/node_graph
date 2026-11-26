@@ -349,6 +349,7 @@ def route_all(
     cfg: Routing,
     nodes: Sequence[Rect],
     clear: float | None = None,
+    borders: Sequence[Segment] = (),
 ) -> Routed:
     """Route all the links and place their labels.
 
@@ -366,6 +367,8 @@ def route_all(
         nodes: Rectangles of the nodes and of their external labels, which the
             labels of the links avoid.
         clear: Clearance around the nodes and the labels. Defaults to ``cfg.clear``.
+        borders: Lines drawn by the frames, which the labels of the links avoid
+            like the lines of the other links (the links themselves cross them).
 
     Returns:
         The paths and the labels of the links, in the order of the requests.
@@ -379,7 +382,7 @@ def route_all(
         req = requests[i]
         req = req._replace(others=[*req.others, *others])  # labels are obstacles too
         pts, cost = _route_request(req, used, cfg, clear)
-        placed = place_labels(pts, req.labels, req.decorations, nodes, used, others)
+        placed = place_labels(pts, req.labels, req.decorations, nodes, [*used, *borders], others)
         return pts, placed, cost >= FALLBACK_COST
 
     for i in range(len(requests)):
@@ -391,7 +394,8 @@ def route_all(
             failed.add(i)
 
     def score(i: int, pts: list[Point], placed: list[PlacedLabel], used, others) -> int:
-        return conflicts(pts, used) + label_conflicts(pts, placed, nodes, used, others)
+        lines = [*used, *borders]
+        return conflicts(pts, used) + label_conflicts(pts, placed, nodes, lines, others)
 
     for _ in range(MAX_PASSES):
         changed = False
