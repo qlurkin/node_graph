@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import pairwise
 
@@ -10,6 +10,7 @@ from ..channels import Pairs
 from ..core import FrameDrawing, Graph, LayoutError, Node, Rect
 from ..frames import Frame, text_label
 from ..layout import Layout
+from ..style import Style, resolve
 from ..text import text_size
 from ..validate import ancestors, describe, frame_name
 
@@ -38,10 +39,15 @@ def label_length(label: str | None) -> float:
 def _banded_rect(
     label: str | None, x: float, y: float, w: float, h: float, fill: str, band: float
 ) -> FrameDrawing:
-    """Draw a rectangle with a vertical band on its left, inside of it, that holds the label."""
+    """Draw a rectangle with a vertical band on its left, inside of it, that holds the label.
+
+    The fill of the style of the frame is the color of the band, ``fill`` by default.
+    """
+    s = resolve(Style(fill=fill))
     svg = (
-        f'<rect x="{x:g}" y="{y:g}" width="{band:g}" height="{h:g}" fill="{fill}" stroke="black"/>'
-        f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" stroke="black"/>'
+        f'<rect x="{x:g}" y="{y:g}" width="{band:g}" height="{h:g}" {s.shape_attrs()}/>'
+        f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" '
+        f"{replace(s, fill='none').shape_attrs()}/>"
     )
     if label:
         svg += text_label(label, x + band / 2, y + h / 2, "middle", rotate=True)
@@ -88,7 +94,7 @@ class Pool(Frame):
     # above, rows of the lane below, missing height).
     _shortfalls: list[tuple[int, int, float]] = field(default_factory=list, repr=False)
 
-    def lane(self, label: str | None = None) -> Lane:
+    def lane(self, label: str | None = None, style: Style | None = None) -> Lane:
         """Create a lane of the pool.
 
         The lane must be used as a context manager inside the ``with`` block of the
@@ -96,11 +102,12 @@ class Pool(Frame):
 
         Args:
             label: Name of the lane.
+            style: Style of the lane; its ``fill`` is the color of its band.
 
         Returns:
             The new lane.
         """
-        lane = Lane(label=label, decoration=_lane_decoration, padding=LANE_PADDING)
+        lane = Lane(label=label, decoration=_lane_decoration, padding=LANE_PADDING, style=style)
         self.lanes.append(lane)
         return lane
 
@@ -205,7 +212,7 @@ class Pool(Frame):
         return rows, cols
 
 
-def pool(label: str | None = None) -> Pool:
+def pool(label: str | None = None, style: Style | None = None) -> Pool:
     """Create a pool, to be used as a context manager.
 
     Example::
@@ -216,8 +223,9 @@ def pool(label: str | None = None) -> Pool:
 
     Args:
         label: Name of the pool.
+        style: Style of the pool; its ``fill`` is the color of its band.
 
     Returns:
         The new pool.
     """
-    return Pool(label=label, decoration=_pool_decoration, padding=0)
+    return Pool(label=label, decoration=_pool_decoration, padding=0, style=style)

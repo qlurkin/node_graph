@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from .style import FONT_SIZE, Style
+
 if TYPE_CHECKING:
     from .frames import Frame
 
@@ -101,6 +103,7 @@ class Node:
         xpos: Side of the node on which the external label is drawn.
         xgap: Distance between the node and its external label.
         frame: Innermost frame the node belongs to.
+        style: Style of the node, over the style of the graph.
     """
 
     content: str
@@ -111,6 +114,7 @@ class Node:
     xpos: Direction = Direction.NORTH
     xgap: float = 5
     frame: Frame | None = None
+    style: Style | None = None
 
     def delta(self, other: Node, drow: int = 0, dcol: int = 0) -> Node:
         """Place the node relative to another one.
@@ -194,6 +198,7 @@ class Link:
     end_dir: Direction | None = None
     start_label: str | None = None
     end_label: str | None = None
+    style: Style | None = None
 
 
 @dataclass
@@ -222,6 +227,8 @@ class Graph:
         gapx: Minimum horizontal spacing of the grid.
         gapy: Minimum vertical spacing of the grid.
         margin: Margin around the drawing.
+        style: Style of the whole graph, see :mod:`node_graph.style`.
+        font_size: Size of the font of all the texts.
         routing: Routing parameters.
         nodes: Nodes, in creation order.
         links: Links, in creation order.
@@ -229,9 +236,11 @@ class Graph:
         frame: Frame being declared (innermost open ``with`` block), if any.
     """
 
-    gapx: float = 10
-    gapy: float = 10
+    gapx: float = 30
+    gapy: float = 30
     margin: float = 20
+    style: Style = field(default_factory=Style)
+    font_size: float = FONT_SIZE
     routing: Routing = field(default_factory=Routing)
     nodes: list[Node] = field(default_factory=list)
     links: list[Link] = field(default_factory=list)

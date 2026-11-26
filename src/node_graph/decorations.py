@@ -1,9 +1,13 @@
-"""Decorations for nodes: functions that draw a node and compute its size."""
+"""Decorations for nodes: functions that draw a node and compute its size.
+
+The shapes are drawn with the style of their node (see :mod:`node_graph.style`).
+"""
 
 from __future__ import annotations
 
 from .core import Decoration, Shape
-from .text import FONT_SIZE, LINE_HEIGHT, text_size, text_svg
+from .style import FONT_SIZE, resolve
+from .text import LINE_HEIGHT, text_size, text_svg
 
 __all__ = [
     "FONT_SIZE",
@@ -65,7 +69,7 @@ def rounded_box(
             h,
             lambda cx, cy: (
                 f'<rect x="{cx - w / 2:g}" y="{cy - h / 2:g}" width="{w:g}" height="{h:g}" '
-                f'rx="{r:g}" fill="white" stroke="black"/>'
+                f'rx="{r:g}" {resolve().shape_attrs()}/>'
                 + text_svg(content, cx + (left - right) / 2, cy + (top - bottom) / 2)
             ),
         )
@@ -92,7 +96,8 @@ def diamond(content: str) -> Shape:
     def draw(cx: float, cy: float) -> str:
         corners = [(cx, cy - h / 2), (cx + w / 2, cy), (cx, cy + h / 2), (cx - w / 2, cy)]
         pts = " ".join(f"{px:g},{py:g}" for px, py in corners)
-        return f'<polygon points="{pts}" fill="white" stroke="black"/>' + text_svg(content, cx, cy)
+        attrs = resolve().shape_attrs()
+        return f'<polygon points="{pts}" {attrs}/>' + text_svg(content, cx, cy)
 
     return Shape(w, h, draw)
 
@@ -113,6 +118,6 @@ def ellipse(content: str) -> Shape:
         h,
         lambda cx, cy: (
             f'<ellipse cx="{cx:g}" cy="{cy:g}" rx="{w / 2:g}" ry="{h / 2:g}" '
-            f'fill="white" stroke="black"/>' + text_svg(content, cx, cy)
+            f"{resolve().shape_attrs()}/>" + text_svg(content, cx, cy)
         ),
     )

@@ -18,6 +18,9 @@ coordinates are computed when the graph is saved.
 Every text (node contents, labels, frame labels) accepts inline formatting:
 ``**bold**``, ``*italic*``, ``__underline__`` and ```code```. See
 :mod:`node_graph.text`.
+
+Colors, line widths and dashes are set with a :class:`Style`, for the whole graph
+or for a node, a link or a frame. See :mod:`node_graph.style`.
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ from .core import (
 from .decorations import plain
 from .frames import Frame
 from .render import render
+from .style import Style
 
 __all__ = [
     "Direction",
@@ -49,6 +53,7 @@ __all__ = [
     "Link",
     "Node",
     "RoutingWarning",
+    "Style",
     "chain",
     "graph",
     "link",
@@ -64,6 +69,8 @@ def graph(
     gapy: float | None = None,
     *,
     margin: float = 20,
+    style: Style | None = None,
+    font_size: float = 14,
     clear: float = 8,
     track: float = 8,
     tracks: int = 2,
@@ -84,6 +91,10 @@ def graph(
         gapx: Minimum horizontal spacing. Defaults to ``gap``.
         gapy: Minimum vertical spacing. Defaults to ``gap``.
         margin: Margin around the drawing.
+        style: Style of the whole graph: the colors and lines of all the elements
+            that do not override them. See :mod:`node_graph.style`.
+        font_size: Size of the font of all the texts. The nodes and the labels are
+            sized accordingly.
         clear: Minimum distance between a link and a node.
         track: Distance between two parallel links sharing a corridor.
         tracks: Number of candidate tracks on each side of a node.
@@ -105,6 +116,8 @@ def graph(
             gapx=gap if gapx is None else gapx,
             gapy=gap if gapy is None else gapy,
             margin=margin,
+            style=style or Style(),
+            font_size=font_size,
             routing=Routing(clear, track, tracks, stub, radius, bend, overlap, cross, side),
         )
     )
@@ -116,6 +129,7 @@ def node(
     xlabel: str | None = None,
     xpos: Direction = Direction.NORTH,
     xgap: float = 5,
+    style: Style | None = None,
 ) -> Node:
     """Create a node in the current graph.
 
@@ -131,12 +145,22 @@ def node(
         xlabel: External label, drawn next to the node. It takes room in the grid.
         xpos: Side of the node on which the external label is drawn.
         xgap: Distance between the node and its external label.
+        style: Colors and lines of the node, for example
+            ``Style(fill="#fdd", stroke="red")``.
 
     Returns:
         The new node.
     """
     nodes = current().nodes
-    n = Node(content, decoration, xlabel=xlabel, xpos=xpos, xgap=xgap, frame=current().frame)
+    n = Node(
+        content,
+        decoration,
+        xlabel=xlabel,
+        xpos=xpos,
+        xgap=xgap,
+        frame=current().frame,
+        style=style,
+    )
     nodes.append(n)
     return n
 
@@ -151,6 +175,7 @@ def link(
     end_dir: Direction | None = None,
     start_label: str | None = None,
     end_label: str | None = None,
+    style: Style | None = None,
 ) -> Link:
     """Create a link between two nodes of the current graph.
 
@@ -170,11 +195,15 @@ def link(
             when not given.
         start_label: Label drawn near the start of the link.
         end_label: Label drawn near the end of the link.
+        style: Color, width and dashes of the link, for example
+            ``Style(dash="6 4")``. Its ``text`` color applies to its labels.
 
     Returns:
         The new link.
     """
-    new_link = Link(source, target, label, start, end, start_dir, end_dir, start_label, end_label)
+    new_link = Link(
+        source, target, label, start, end, start_dir, end_dir, start_label, end_label, style
+    )
     current().links.append(new_link)
     return new_link
 
@@ -187,6 +216,7 @@ def chain(
     start_label: str | None = None,
     end_label: str | None = None,
     unique: bool = False,
+    style: Style | None = None,
 ) -> list[Link]:
     """Link consecutive nodes together.
 
@@ -204,6 +234,7 @@ def chain(
         start_label: Label near the start of the links.
         end_label: Label near the end of the links.
         unique: Whether the links form a single flow.
+        style: Style of the links.
 
     Returns:
         The created links, in order.
@@ -219,6 +250,7 @@ def chain(
             end=end if not unique or i == last else None,
             start_label=start_label if not unique or i == 0 else None,
             end_label=end_label if not unique or i == last else None,
+            style=style,
         )
         for i, (a, b) in enumerate(pairwise(nodes))
     ]

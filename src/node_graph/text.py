@@ -22,8 +22,9 @@ from dataclasses import dataclass, replace
 from functools import cache
 from xml.sax.saxutils import escape
 
-FONT_SIZE = 14
-LINE_HEIGHT = 18
+from .style import DEFAULT, FONT_SIZE, font_size, resolve
+
+LINE_HEIGHT = 18  # for a font of FONT_SIZE; it scales with the font size
 # The widths below are those of these fonts, which are metric-compatible: the text
 # is measured as it is drawn on macOS (Helvetica), Windows (Arial) and Linux
 # (Liberation Sans).
@@ -129,9 +130,9 @@ class Span:
 
     @property
     def width(self) -> float:
-        """Estimated width of the run, for a font of ``FONT_SIZE``."""
+        """Estimated width of the run, in the font size of the graph being drawn."""
         units = sum(char_width(ch, self.bold, self.code) for ch in self.text)
-        return units * FONT_SIZE / 1000
+        return units * font_size() / 1000
 
 
 def _opens(s: str, i: int, mark: str) -> bool:
@@ -225,6 +226,11 @@ def parse(text: str) -> list[list[Span]]:
     return lines
 
 
+def line_height() -> float:
+    """Distance between two lines of text, in the font size of the graph being drawn."""
+    return font_size() * LINE_HEIGHT / FONT_SIZE
+
+
 def text_size(text: str) -> tuple[float, float]:
     """Estimate the size of a formatted, possibly multi-line, text.
 
@@ -236,7 +242,7 @@ def text_size(text: str) -> tuple[float, float]:
     """
     lines = parse(text)
     width = max(sum(span.width for span in line) for line in lines)
-    return width, len(lines) * LINE_HEIGHT
+    return width, len(lines) * line_height()
 
 
 def _span_svg(span: Span) -> str:
@@ -258,7 +264,9 @@ def _span_svg(span: Span) -> str:
 def text_svg(text: str, x: float, y: float, anchor: str = "middle", rotate: bool = False) -> str:
     """Draw a formatted, possibly multi-line, text.
 
-    The block of lines is vertically centered on ``y``.
+    The block of lines is vertically centered on ``y``. The text is drawn in the
+    font size of the graph, and in the text color of the element being drawn (see
+    :mod:`node_graph.style`).
 
     Args:
         text: The text.
@@ -272,14 +280,17 @@ def text_svg(text: str, x: float, y: float, anchor: str = "middle", rotate: bool
         The SVG of the text.
     """
     lines = parse(text)
-    top = y - (len(lines) - 1) * LINE_HEIGHT / 2
+    step = line_height()
+    top = y - (len(lines) - 1) * step / 2
     transform = f' transform="rotate(-90 {x:g} {y:g})"' if rotate else ""
+    color = resolve().text
+    fill = f' fill="{color}"' if color != DEFAULT.text else ""
     attrs = (
         f'text-anchor="{anchor}" dominant-baseline="central" font-family="{FONT_FAMILY}" '
-        f'font-size="{FONT_SIZE}" xml:space="preserve"{transform}'
+        f'font-size="{font_size():g}"{fill} xml:space="preserve"{transform}'
     )
     return "".join(
-        f'<text x="{x:g}" y="{top + i * LINE_HEIGHT:g}" {attrs}>'
+        f'<text x="{x:g}" y="{top + i * step:g}" {attrs}>'
         f"{''.join(_span_svg(s) for s in line)}</text>"
         for i, line in enumerate(lines)
         if line

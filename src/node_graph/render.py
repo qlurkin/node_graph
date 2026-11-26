@@ -8,12 +8,13 @@ from math import hypot
 from pathlib import Path
 
 from .channels import LabelRoom, Pairs, Stretch, clearance_needs, label_needs, stretch_needs
-from .core import Graph, Link, Node, Point, Rect, Routing, RoutingWarning
+from .core import FrameDrawing, Graph, Link, Node, Point, Rect, Routing, RoutingWarning
 from .frames import Frame
 from .labels import extents, node_rects, shape_rect, xlabel_rect, xlabel_svg
 from .layout import Layout, layout
 from .linklabels import ARROW, VISIBLE, LabelSpec, PlacedLabel, end_rooms, shortage
 from .routing import Request, rounded_path, route_all
+from .style import drawing, element, resolve
 from .text import text_svg
 from .validate import check_frames, check_graph, describe
 
@@ -75,7 +76,7 @@ def _label_svg(label: PlacedLabel) -> str:
     r = label.rect
     background = (
         f'<rect x="{r[0]:g}" y="{r[1]:g}" width="{r[2] - r[0]:g}" height="{r[3] - r[1]:g}" '
-        f'fill="white"/>'
+        f'fill="{resolve().fill}"/>'
         if label.kind == "label"
         else ""
     )
@@ -83,8 +84,8 @@ def _label_svg(label: PlacedLabel) -> str:
 
 
 def _link_svg(link: Link, pts: list[Point], labels: list[PlacedLabel], radius: float) -> str:
-    """Draw a link: its path, its decorations and its labels."""
-    out = [f'<path d="{rounded_path(pts, radius)}" fill="none" stroke="black"/>']
+    """Draw a link: its path, its decorations and its labels, in the style of the link."""
+    out = [f'<path d="{rounded_path(pts, radius)}" fill="none" {resolve().stroke_attrs()}/>']
     if link.start:
         out.append(link.start(pts[0], _unit(pts[0], pts[1])))
     if link.end:
@@ -202,7 +203,14 @@ def _layout_and_route(g: Graph) -> Drawing:
     Wherever links, labels or frames come close to a node, or a frame needs more
     room (see :meth:`Frame.room`), the rows and columns of the grid are moved apart
     (distances only grow). Once the grid is stable, the final routing is computed.
+    The texts are measured in the font size of the graph.
     """
+    with drawing(g.style, g.font_size):
+        return _iterate(g)
+
+
+def _iterate(g: Graph) -> Drawing:
+    """Body of :func:`_layout_and_route`."""
     row_min: Pairs = {}
     col_min: Pairs = {}
     for _ in range(MAX_RELAYOUTS):
@@ -259,32 +267,43 @@ def render(g: Graph) -> str:
             :mod:`node_graph.validate`.
     """
     check_graph(g)
-    drawing = _layout_and_route(g)
-    boxes = drawing.boxes
-    placed = drawing.layout.placed
-    links = [
-        _link_svg(lk, pts, labels, g.routing.radius)
-        for lk, pts, labels in zip(g.links, drawing.paths, drawing.labels, strict=True)
-    ]
+    with drawing(g.style, g.font_size):
+        return _render(g)
+
+
+def _render(g: Graph) -> str:
+    """Body of :func:`render`."""
+    result = _iterate(g)
+    boxes = result.boxes
+    placed = result.layout.placed
+    # each element is drawn in its style
+    links = []
+    for lk, pts, labels in zip(g.links, result.paths, result.labels, strict=True):
+        with element(lk.style):
+            links.append(_link_svg(lk, pts, labels, g.routing.radius))
     rects = _frame_rects(g, boxes)
     check_frames(g, boxes, rects)
-    drawings = {
-        f: f.decoration(f.label, r[0], r[1], r[2] - r[0], r[3] - r[1])
-        for f in g.frames
-        if (r := rects.get(f))
-    }
+    drawings: dict[Frame, FrameDrawing] = {}
+    for f in g.frames:
+        if r := rects.get(f):
+            with element(f.style):
+                drawings[f] = f.decoration(f.label, r[0], r[1], r[2] - r[0], r[3] - r[1])
     xs = [v for b in boxes.values() for v in (b[0], b[2])]
     ys = [v for b in boxes.values() for v in (b[1], b[3])]
     # the drawing of a frame can extend beyond its rectangle (band, label)
     xs += [v for f, r in rects.items() for v in (r[0] - drawings[f].left, r[2])]
     ys += [v for f, r in rects.items() for v in (r[1] - drawings[f].top, r[3])]
-    for pts, labels in zip(drawing.paths, drawing.labels, strict=True):
+    for pts, labels in zip(result.paths, result.labels, strict=True):
         xs += [p[0] for p in pts] + [v for lb in labels for v in (lb.rect[0], lb.rect[2])]
         ys += [p[1] for p in pts] + [v for lb in labels for v in (lb.rect[1], lb.rect[3])]
     x0, y0 = min(xs, default=0) - g.margin, min(ys, default=0) - g.margin
     w, h = max(xs, default=0) + g.margin - x0, max(ys, default=0) + g.margin - y0
     frames = "".join(d.svg for d in drawings.values())
-    body = "".join(s.draw(x, y) + xlabel_svg(n, s, x, y) for n, (x, y, s) in placed.items())
+    nodes = []
+    for n, (x, y, s) in placed.items():
+        with element(n.style):
+            nodes.append(s.draw(x, y) + xlabel_svg(n, s, x, y))
+    body = "".join(nodes)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:g}" height="{h:g}" '
         f'viewBox="{x0:g} {y0:g} {w:g} {h:g}">' + frames + "".join(links) + body + "</svg>\n"

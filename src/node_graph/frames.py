@@ -6,11 +6,12 @@ they contain.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import TYPE_CHECKING, Self
 
 from .core import FrameDecoration, FrameDrawing, Graph, Node, Rect, current
+from .style import Style, resolve
 from .text import text_size, text_svg
 
 if TYPE_CHECKING:
@@ -48,7 +49,8 @@ def outline(label: str | None, x: float, y: float, w: float, h: float) -> FrameD
     Returns:
         The drawing of the frame.
     """
-    svg = f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" stroke="black"/>'
+    attrs = resolve(Style(fill="none")).shape_attrs()
+    svg = f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" {attrs}/>'
     return FrameDrawing(
         svg + (text_label(label, x, y - 10) if label else ""), top=20 if label else 0
     )
@@ -58,7 +60,7 @@ def solid(label: str | None, x: float, y: float, w: float, h: float) -> FrameDra
     """Frame decoration: plain rectangle, label in a box inside the top-left corner.
 
     The box takes room inside the frame; use ``padding_top`` to keep it clear of
-    the nodes.
+    the nodes. It is filled with the fill of the frame, or else of the graph.
 
     Args:
         label: Label of the frame, if any.
@@ -70,14 +72,15 @@ def solid(label: str | None, x: float, y: float, w: float, h: float) -> FrameDra
     Returns:
         The drawing of the frame.
     """
-    svg = f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" stroke="black"/>'
+    attrs = resolve(Style(fill="none")).shape_attrs()
+    svg = f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" {attrs}/>'
     if not label:
         return FrameDrawing(svg)
     tw, th = text_size(label)
     tab_w, tab_h = tw + 16, th + 8
     tab = (
         f'<rect x="{x:g}" y="{y:g}" width="{tab_w:g}" height="{tab_h:g}" '
-        f'fill="white" stroke="black"/>' + text_label(label, x + tab_w / 2, y + tab_h / 2, "middle")
+        f"{resolve().shape_attrs()}/>" + text_label(label, x + tab_w / 2, y + tab_h / 2, "middle")
     )
     return FrameDrawing(svg + tab)
 
@@ -95,10 +98,8 @@ def dashed(label: str | None, x: float, y: float, w: float, h: float) -> FrameDr
     Returns:
         The drawing of the frame.
     """
-    svg = (
-        f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" '
-        f'stroke="gray" stroke-dasharray="6 4"/>'
-    )
+    attrs = resolve(Style(fill="none", stroke="gray", dash="6 4")).shape_attrs()
+    svg = f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" {attrs}/>'
     return FrameDrawing(
         svg + (text_label(label, x, y - 10) if label else ""), top=20 if label else 0
     )
@@ -107,7 +108,8 @@ def dashed(label: str | None, x: float, y: float, w: float, h: float) -> FrameDr
 def lane(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
     """Frame decoration: rectangle with a vertical band on its left.
 
-    The band is outside of the rectangle and holds the rotated label.
+    The band is outside of the rectangle and holds the rotated label. The fill of
+    the style of the frame is the color of the band.
 
     Args:
         label: Label of the frame, if any.
@@ -120,10 +122,11 @@ def lane(label: str | None, x: float, y: float, w: float, h: float) -> FrameDraw
         The drawing of the frame.
     """
     band = 28
+    s = resolve(Style(fill="#e8e8e8"))
     svg = (
-        f'<rect x="{x - band:g}" y="{y:g}" width="{band:g}" height="{h:g}" '
-        f'fill="#e8e8e8" stroke="black"/>'
-        f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" stroke="black"/>'
+        f'<rect x="{x - band:g}" y="{y:g}" width="{band:g}" height="{h:g}" {s.shape_attrs()}/>'
+        f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" '
+        f"{replace(s, fill='none').shape_attrs()}/>"
     )
     return FrameDrawing(
         svg + (text_label(label, x - band / 2, y + h / 2, "middle", rotate=True) if label else ""),
@@ -148,6 +151,8 @@ class Frame:
         decoration: Function that draws the frame.
         padding: Distance between the nodes and the frame.
         padding_top: Distance on the top side, if different from ``padding``.
+        style: Style of the frame, over the style of the graph. Its ``fill`` is the
+            color of the inside of the frame (none by default).
         parent: Enclosing frame, set when the block is entered.
     """
 
@@ -155,6 +160,7 @@ class Frame:
     decoration: FrameDecoration = outline
     padding: float = 15
     padding_top: float | None = None
+    style: Style | None = None
     parent: Frame | None = None
 
     def adjust(self, rects: dict[Frame, Rect]) -> None:

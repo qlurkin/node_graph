@@ -18,8 +18,19 @@ Example::
     save("bpmn.svg")
 """
 
-from .flows import flow, sequence
+from .flows import flow, message, sequence
 from .nodes import and_gate, end, start, task, xor_gate
 from .pool import Pool, pool
 
-__all__ = ["Pool", "and_gate", "end", "flow", "pool", "sequence", "start", "task", "xor_gate"]
+__all__ = [
+    "Pool",
+    "and_gate",
+    "end",
+    "flow",
+    "message",
+    "pool",
+    "sequence",
+    "start",
+    "task",
+    "xor_gate",
+]

@@ -9,12 +9,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from node_graph import Direction, Frame, graph, link, node
+from node_graph import Direction, Frame, Style, graph, link, node
 from node_graph.arrows import arrow
-from node_graph.bpmn import end, flow, pool, sequence, start, task, xor_gate
+from node_graph.bpmn import end, flow, message, pool, sequence, start, task, xor_gate
 from node_graph.core import Graph, current
 from node_graph.decorations import diamond, rounded_box
-from node_graph.frames import solid
+from node_graph.frames import dashed, solid
 
 
 def basic() -> Graph:
@@ -143,6 +143,40 @@ def lanes() -> Graph:
     return current()
 
 
+def styles() -> Graph:
+    """Styles of the graph, of nodes, links and frames, and a larger font."""
+    graph(font_size=18, style=Style(stroke="#37474f", text="#263238"))
+    a = node("Normal", rounded_box(6))
+    error = Style(fill="#ffebee", stroke="#c62828", width=2, text="#b71c1c")
+    b = node("**Error**", rounded_box(6), style=error).right_of(a)
+    with Frame("Group", style=Style(fill="#e3f2fd")):
+        c = node("Inside", rounded_box(6)).below(a)
+    with Frame("Dashed", decoration=dashed):
+        d = node("Other", rounded_box(6)).below(b)
+    link(a, b, end=arrow, label="fails", style=Style(stroke="#c62828", width=2, text="#c62828"))
+    link(a, c, end=arrow, style=Style(dash="2 3"))
+    link(c, d, end=arrow, label="thick", style=Style(width=3))
+    return current()
+
+
+def messages() -> Graph:
+    """BPMN message flows between two pools, and BPMN colors overridden."""
+    graph()
+    with pool("Customer") as p, p.lane("Buyer", style=Style(fill="#fff3e0")):
+        s = start()
+        t = task("Order").right_of(s)
+        e = end().right_of(t)
+    with pool("Shop", style=Style(fill="#c8e6c9")):
+        r = start(style=Style(fill="#bbdefb", stroke="#1565c0")).below(s, amount=2)
+        g = xor_gate(style=Style(fill="#eeeeee")).right_of(r)
+        u = task("Ship").right_of(g)
+    sequence(s, t, e)
+    sequence(r, g, u)
+    message(t, r, label="order")
+    message(u, e, label="parcel", style=Style(stroke="#1565c0"))
+    return current()
+
+
 SCENES: dict[str, Callable[[], Graph]] = {
     "basic": basic,
     "bpmn_pool": bpmn_pool,
@@ -150,4 +184,6 @@ SCENES: dict[str, Callable[[], Graph]] = {
     "formatting": formatting,
     "labels": labels,
     "lanes": lanes,
+    "styles": styles,
+    "messages": messages,
 }
