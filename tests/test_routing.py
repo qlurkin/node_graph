@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
 from node_graph.core import Direction, Routing
-from node_graph.routing import _simplify, conflicts, segments
-from node_graph.search import corners, find_path
+from node_graph.routing import _simplify, conflicts, min_cost, segments
+from node_graph.search import MIN_TURNS, corners, find_path
 
 # A link B that turns at (0, 0): it comes from the right and goes down.
 B = [(50.0, 0.0), (0.0, 0.0), (0.0, 50.0)]
@@ -82,3 +84,56 @@ def test_search_avoids_obstacles() -> None:
         assert not (
             min(x0, x1) < 10 and max(x0, x1) > -10 and min(y0, y1) < 100 and max(y0, y1) > -100
         ), path
+
+
+N, E, S, W = range(4)  # indices in DIRS
+
+
+@pytest.mark.parametrize(
+    ("d", "final", "sx", "sy", "expected"),
+    [
+        (E, E, 1, 0, 0),  # straight ahead
+        (E, E, 1, 1, 2),  # ahead and aside: a jog
+        (E, S, 1, 1, 1),  # one turn
+        (E, E, -1, 0, 4),  # behind, same final direction: loop around
+        (E, W, 0, 0, 2),  # U-turn on the spot
+        (E, N, 1, 0, 1),  # at the goal level, arrive from the side
+    ],
+)
+def test_min_turns(d: int, final: int, sx: int, sy: int, expected: int) -> None:
+    assert MIN_TURNS[d][final][sx + 1][sy + 1] == expected
+
+
+def test_min_cost_is_a_lower_bound() -> None:
+    cfg = Routing()
+    # aligned, facing each other: the straight line
+    assert min_cost((0, 0), Direction.EAST, (100, 0), Direction.WEST, cfg) == 100
+    # target above and to the right, entering from below: one turn
+    assert min_cost((0, 0), Direction.EAST, (100, -50), Direction.SOUTH, cfg) == 150 + cfg.bend
+    # every route found costs at least the bound
+    for d0, d1 in [(Direction.EAST, Direction.WEST), (Direction.NORTH, Direction.SOUTH)]:
+        for p1 in [(100.0, 0.0), (100.0, -60.0), (-80.0, 40.0)]:
+            found = find_path((0.0, 0.0), d0, p1, d1, [], [], [], cfg, 8)
+            assert found is not None
+            assert found[1] >= min_cost((0.0, 0.0), d0, p1, d1, cfg) - 1e-9
+
+
+def test_search_bound() -> None:
+    args = ((-50.0, 0.0), Direction.EAST, (50.0, 0.0), Direction.WEST, [], [], [], Routing(), 8)
+    found = find_path(*args)
+    assert found is not None
+    assert find_path(*args, bound=found[1]) is not None  # reachable: kept
+    assert find_path(*args, bound=found[1] - 1) is None  # nothing cheaper exists
+
+
+def test_fallback_warns(monkeypatch: pytest.MonkeyPatch) -> None:
+    from node_graph import RoutingWarning, graph, link, node, search
+    from node_graph.core import current
+    from node_graph.render import render
+
+    monkeypatch.setattr(search, "MAX_EXPANSIONS", 0)  # every search gives up
+    graph()
+    a = node("A")
+    link(a, node("B").right_of(a))
+    with pytest.warns(RoutingWarning, match="link from node 'A' .* to node 'B' .* drawn through"):
+        render(current())

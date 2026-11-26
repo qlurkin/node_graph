@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import itertools
+import warnings
 from collections.abc import Sequence
 from math import hypot
+from pathlib import Path
 
 from .channels import Pairs, clearance_needs
-from .core import Graph, Link, Node, Point, Rect
+from .core import Graph, Link, Node, Point, Rect, RoutingWarning
 from .endlabels import place_end_label
 from .frames import Frame
 from .labels import extents, xlabel_svg
@@ -15,7 +17,7 @@ from .layout import Layout, layout
 from .routing import Request, label_position, rounded_path, route_all
 from .search import Segment
 from .text import text_size, text_svg
-from .validate import check_frames, check_graph
+from .validate import check_frames, check_graph, describe
 
 
 def _unit(a: Point, b: Point) -> Point:
@@ -155,7 +157,19 @@ def _layout_and_route(g: Graph) -> tuple[Layout, dict[Node, Rect], list[list[Poi
         col_min = {**col_min, **grown_c}
     lay = layout(g, row_min, col_min)
     boxes = _boxes(lay)
-    return lay, boxes, route_all([_request(lk, lay.placed, boxes) for lk in g.links], g.routing)
+    fallbacks: set[int] = set()
+    paths = route_all(
+        [_request(lk, lay.placed, boxes) for lk in g.links], g.routing, None, fallbacks
+    )
+    for i in sorted(fallbacks):
+        lk = g.links[i]
+        warnings.warn(
+            f"no route around the nodes was found for the link from {describe(lk.source)} "
+            f"to {describe(lk.target)}: it is drawn through them",
+            RoutingWarning,
+            skip_file_prefixes=(str(Path(__file__).parent),),
+        )
+    return lay, boxes, paths
 
 
 def render(g: Graph) -> str:

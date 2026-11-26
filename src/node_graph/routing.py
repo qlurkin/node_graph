@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Sequence
-from math import hypot
+from math import hypot, inf
 from typing import NamedTuple
 
 from .core import Direction, Point, Rect, Routing
-from .search import Segment, corners, find_path
+from .search import DIRS, MIN_TURNS, Segment, corners, find_path
 
 
 def anchor_point(center: Point, size: Point, a: Direction) -> Point:
@@ -70,6 +70,7 @@ def _simplify(pts: list[Point]) -> list[Point]:
     return out + dedup[-1:]
 
 
+SIGN_EPS = 1e-3  # coordinates closer than this are aligned (paths are rounded to 1e-3)
 FALLBACK_COST = 1e9  # cost of a fallback path: always worse than a path that is found
 
 
@@ -103,6 +104,7 @@ def _route_fixed(
     used: Sequence[Segment],
     cfg: Routing,
     clear: float,
+    bound: float = inf,
 ) -> tuple[list[Point], float]:
     """Route a link with given sides.
 
@@ -117,6 +119,8 @@ def _route_fixed(
         used: Segments of the links already routed.
         cfg: Routing parameters.
         clear: Clearance around the obstacles.
+        bound: Cost to beat. When no path is cheaper, a fallback path with the
+            cost ``FALLBACK_COST`` is returned.
 
     Returns:
         The orthogonal path from ``p0`` to ``p1``, and its cost (the cost of the
@@ -125,8 +129,10 @@ def _route_fixed(
     s = _offset(p0, d0, _stub(p0, d0, [dst, *others], cfg.stub))
     e = _offset(p1, d1, _stub(p1, d1, [src, *others], cfg.stub))
     inflated = [(r[0] - clear, r[1] - clear, r[2] + clear, r[3] + clear) for r in others]
-    found = find_path(s, d0, e, d1, [src, dst, *inflated], [src, dst, *others], used, cfg, clear)
     stubs = hypot(s[0] - p0[0], s[1] - p0[1]) + hypot(e[0] - p1[0], e[1] - p1[1])
+    found = find_path(
+        s, d0, e, d1, [src, dst, *inflated], [src, dst, *others], used, cfg, clear, bound - stubs
+    )
     if found is None:
         return _simple_route(p0, d0, p1, d1, s, e), FALLBACK_COST
     path, cost = found
@@ -240,6 +246,20 @@ def conflicts(pts: list[Point], others: Sequence[Segment]) -> int:
     return sum(pair(a, b) for a in segments(pts) for b in others) + touches
 
 
+def min_cost(p0: Point, d0: Direction, p1: Point, d1: Direction, cfg: Routing) -> float:
+    """Lower bound of the cost of a link with given sides, without side penalties.
+
+    The link leaves ``p0`` in the direction ``d0`` and enters ``p1`` in the direction
+    opposite to ``d1``: its length is at least the Manhattan distance, and it makes
+    at least the number of turns that such a path requires.
+    """
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    sx = (dx > SIGN_EPS) - (dx < -SIGN_EPS)
+    sy = (dy > SIGN_EPS) - (dy < -SIGN_EPS)
+    turns = MIN_TURNS[DIRS.index(d0)][DIRS.index(d1.opposite)][sx + 1][sy + 1]
+    return abs(dx) + abs(dy) + cfg.bend * turns
+
+
 def _candidates(given: Direction | None, natural: Direction) -> list[Direction]:
     """List the sides to try.
 
@@ -252,6 +272,13 @@ def _candidates(given: Direction | None, natural: Direction) -> list[Direction]:
 
 
 def route_request(req: Request, used: Sequence[Segment], cfg: Routing, clear: float) -> list[Point]:
+    """Find the best path for a link, see :func:`_route_request`."""
+    return _route_request(req, used, cfg, clear)[0]
+
+
+def _route_request(
+    req: Request, used: Sequence[Segment], cfg: Routing, clear: float
+) -> tuple[list[Point], float]:
     """Find the best path for a link.
 
     The sides that are not imposed are chosen among all the possible combinations,
@@ -264,7 +291,8 @@ def route_request(req: Request, used: Sequence[Segment], cfg: Routing, clear: fl
         clear: Clearance around the nodes.
 
     Returns:
-        The points of the path.
+        The points of the path, and its cost. A cost of at least ``FALLBACK_COST``
+        means that no path was found: the path then ignores the obstacles.
     """
     c0 = ((req.src[0] + req.src[2]) / 2, (req.src[1] + req.src[3]) / 2)
     c1 = ((req.dst[0] + req.dst[2]) / 2, (req.dst[1] + req.dst[3]) / 2)
@@ -278,21 +306,28 @@ def route_request(req: Request, used: Sequence[Segment], cfg: Routing, clear: fl
         for d1 in _candidates(req.d1, nat1):
             p0 = anchor_point(c0, (req.src[2] - req.src[0], req.src[3] - req.src[1]), d0)
             p1 = anchor_point(c1, (req.dst[2] - req.dst[0], req.dst[3] - req.dst[1]), d1)
-            pts, cost = _route_fixed(p0, d0, p1, d1, req.src, req.dst, req.others, used, cfg, clear)
-            if req.d0 is None and d0 != nat0:
-                cost += cfg.side
-            if req.d1 is None and d1 != nat1:
-                cost += cfg.side
+            penalty = cfg.side * ((req.d0 is None and d0 != nat0) + (req.d1 is None and d1 != nat1))
+            # only a path cheaper than the best one so far is of interest
+            bound = inf if best is None else best[0] - 1e-9 - penalty
+            if min_cost(p0, d0, p1, d1, cfg) > bound + 1e-6:
+                continue  # these sides cannot do better: no need to search
+            pts, cost = _route_fixed(
+                p0, d0, p1, d1, req.src, req.dst, req.others, used, cfg, clear, bound
+            )
+            cost += penalty
             if best is None or cost < best[0] - 1e-9:
                 best = (cost, pts)
             if best[0] <= lower_bound + 1e-6:
-                return best[1]  # optimal: no need to try other sides
+                return best[1], best[0]  # optimal: no need to try other sides
     assert best is not None
-    return best[1]
+    return best[1], best[0]
 
 
 def route_all(
-    requests: Sequence[Request], cfg: Routing, clear: float | None = None
+    requests: Sequence[Request],
+    cfg: Routing,
+    clear: float | None = None,
+    fallbacks: set[int] | None = None,
 ) -> list[list[Point]]:
     """Route all the links.
 
@@ -306,15 +341,21 @@ def route_all(
         requests: The links to route.
         cfg: Routing parameters.
         clear: Clearance around the nodes. Defaults to ``cfg.clear``.
+        fallbacks: If given, filled with the indices of the links for which no path
+            was found: their path ignores the obstacles.
 
     Returns:
         The points of the path of each link, in the order of the requests.
     """
     clear = cfg.clear if clear is None else clear
     paths: list[list[Point]] = []
-    for req in requests:
+    failed: set[int] = set()
+    for i, req in enumerate(requests):
         used = [seg for p in paths for seg in segments(p)]
-        paths.append(route_request(req, used, cfg, clear))
+        pts, cost = _route_request(req, used, cfg, clear)
+        paths.append(pts)
+        if cost >= FALLBACK_COST:
+            failed.add(i)
     for _ in range(MAX_PASSES):
         changed = False
         for i, req in enumerate(requests):
@@ -322,10 +363,16 @@ def route_all(
             before = conflicts(paths[i], others)
             if before == 0:
                 continue
-            new = route_request(req, others, cfg, clear)
+            new, cost = _route_request(req, others, cfg, clear)
             if conflicts(new, others) < before:
                 paths[i] = new
                 changed = True
+                if cost >= FALLBACK_COST:
+                    failed.add(i)
+                else:
+                    failed.discard(i)
         if not changed:
             break
+    if fallbacks is not None:
+        fallbacks.update(failed)
     return paths

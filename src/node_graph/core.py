@@ -18,6 +18,10 @@ class LayoutError(ValueError):
     """The graph cannot be drawn correctly, for example two nodes share a cell."""
 
 
+class RoutingWarning(UserWarning):
+    """A link could not be routed around the nodes, and is drawn through them."""
+
+
 class Direction(Enum):
     """A side of a node, or a direction of travel (y axis pointing down)."""
 

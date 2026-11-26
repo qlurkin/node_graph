@@ -14,9 +14,38 @@ Segment = tuple[Point, Point]
 CENTER = 0.0005  # very small preference for centered corridors (tie-breaker)
 EPS = 1e-6
 MAX_EXPANSIONS = 30_000  # beyond this, the search gives up (a fallback path is used)
+BOUND_SLACK = 1e-6  # keep paths that are within rounding errors of the bound
 
 DIRS = (Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST)
 State = tuple[int, int, int]  # x index, y index, index of the last direction
+
+
+def _min_turns(d: int, final: int, sx: int, sy: int) -> int:
+    """Minimum number of turns of an orthogonal path.
+
+    The path starts in the direction ``DIRS[d]``, ends in the direction
+    ``DIRS[final]``, and its displacement has the signs ``(sx, sy)``. Legs may have
+    a zero length: this relaxation can only lower the count, which keeps it a lower
+    bound.
+    """
+    for k in range(5):
+        for middle in itertools.product(range(4), repeat=max(k - 1, 0)):
+            seq = [d, *middle, final] if k else [d]
+            if k == 0 and d != final:
+                continue
+            if any((a - b) % 2 == 0 for a, b in itertools.pairwise(seq)):
+                continue  # consecutive legs must be perpendicular
+            vectors = [DIRS[i].vector for i in seq]
+            if all(s == 0 or any(v[axis] == s for v in vectors) for axis, s in ((0, sx), (1, sy))):
+                return k
+    raise AssertionError("unreachable: four turns always suffice")
+
+
+# MIN_TURNS[d][final][sx + 1][sy + 1], see _min_turns
+MIN_TURNS = [
+    [[[_min_turns(d, f, sx, sy) for sy in (-1, 0, 1)] for sx in (-1, 0, 1)] for f in range(4)]
+    for d in range(4)
+]
 
 
 def _key(v: float) -> float:
@@ -71,6 +100,7 @@ def find_path(
     used: Sequence[Segment],
     cfg: Routing,
     clear: float,
+    bound: float = inf,
 ) -> tuple[list[Point], float] | None:
     """Find the cheapest orthogonal path between two points.
 
@@ -92,10 +122,13 @@ def find_path(
         cfg: Routing parameters.
         clear: Clearance around the obstacles, which is already included in
             ``obstacles``. It can be smaller than ``cfg.clear``.
+        bound: Only paths cheaper than this are of interest: the search stops as
+            soon as it can no longer find one. A caller that already has a path
+            passes its cost, to avoid exploring in vain.
 
     Returns:
-        The path and its cost, or None if there is none (or if the search was
-        abandoned).
+        The path and its cost, or None if there is none (or none cheaper than
+        ``bound``, or if the search was abandoned).
     """
     obstacles = [r for r in obstacles if not _inside(s, r) and not _inside(e, r)]
     ks = range(cfg.tracks + 1)
@@ -147,19 +180,9 @@ def find_path(
     used_corners = {(xi[x], yi[y]) for x, y in corners(used)}
 
     mid_x, mid_y = (s[0] + e[0]) / 2, (s[1] + e[1]) / 2
-    edge_cache: dict[int, float] = {}
 
     def edge_cost(x: int, y: int, nd: int) -> float:
         """Cost (without bend) of the edge leaving (x, y) toward nd; -1 if it is blocked."""
-        key = (x * ny + y) * 4 + nd
-        cached = edge_cache.get(key)
-        if cached is not None:
-            return cached
-        cost = _edge_cost(x, y, nd)
-        edge_cache[key] = cost
-        return cost
-
-    def _edge_cost(x: int, y: int, nd: int) -> float:
         if nd == 1 or nd == 3:  # horizontal move
             nxt = x + 1 if nd == 1 else x - 1
             if not 0 <= nxt < nx or block_h[y][min(x, nxt)]:
@@ -192,14 +215,35 @@ def find_path(
     straight_in = DIRS.index(d1.opposite)  # arrival direction without a final bend
     steps = tuple((n, int(DIRS[n].vector[0]), int(DIRS[n].vector[1])) for n in range(4))
 
+    # Heuristic: lower bound of the remaining cost, the distance plus the bends still
+    # needed (see MIN_TURNS), tabulated per column, row and direction. Arriving in
+    # another direction than straight_in costs a bend, which counts as a last turn
+    # toward straight_in, except at the goal itself where it is already paid. Grid
+    # coordinates are distinct rounded values: a zero sign means equal coordinates.
+    hx = [abs(goal_x - v) for v in xs]
+    hy = [abs(goal_y - v) for v in ys]
+    sx = [(goal_x > v) - (goal_x < v) + 1 for v in xs]
+    sy = [(goal_y > v) - (goal_y < v) + 1 for v in ys]
+    turn_cost = [
+        [[0.0 if a == b == 1 else cfg.bend * t[a][b] for b in range(3)] for a in range(3)]
+        for t in (MIN_TURNS[d][straight_in] for d in range(4))
+    ]
+
+    bend = cfg.bend
+    back = (2, 3, 0, 1)  # index of the opposite direction
+    cache: list[float | None] = [None] * (nx * ny * 4)  # edge costs, by (x, y, direction)
+    heappush, heappop = heapq.heappush, heapq.heappop
     counter = itertools.count()
     best: dict[State, float] = {start: 0.0}
     parent: dict[State, State] = {}
-    h0 = abs(xs[start[0]] - goal_x) + abs(ys[start[1]] - goal_y)
-    heap = [(h0, next(counter), 0.0, start)]
+    x, y, d = start
+    heap = [(hx[x] + hy[y] + turn_cost[d][sx[x]][sy[y]], next(counter), 0.0, start)]
+    limit = bound + BOUND_SLACK
     expansions = 0
     while heap:
-        _, _, g, state = heapq.heappop(heap)
+        f, _, g, state = heappop(heap)
+        if f > limit:
+            return None  # f is a lower bound: no path cheaper than bound remains
         if g > best.get(state, inf):
             continue
         expansions += 1
@@ -211,22 +255,25 @@ def find_path(
             while path[-1] in parent:
                 path.append(parent[path[-1]])
             return _compress([(xs[a], ys[b]) for a, b, _ in reversed(path)]), g
+        base = (x * ny + y) * 4
         for nd, vx, vy in steps:
-            if nd == (d + 2) % 4:
+            if nd == back[d]:
                 continue  # no U-turn
-            c = edge_cost(x, y, nd)
+            c = cache[base + nd]
+            if c is None:
+                c = cache[base + nd] = edge_cost(x, y, nd)
             if c < 0:
                 continue
             nxs, nys = x + vx, y + vy
-            ng = g + c + (cfg.bend if nd != d else 0)
+            ng = g + c + (bend if nd != d else 0)
             if nxs == gx and nys == gy and nd != straight_in:
-                ng += cfg.bend
+                ng += bend
             nstate = (nxs, nys, nd)
             if ng < best.get(nstate, inf):
                 best[nstate] = ng
                 parent[nstate] = state
-                f = ng + abs(xs[nxs] - goal_x) + abs(ys[nys] - goal_y)
-                heapq.heappush(heap, (f, next(counter), ng, nstate))
+                h = hx[nxs] + hy[nys] + turn_cost[nd][sx[nxs]][sy[nys]]
+                heappush(heap, (ng + h, next(counter), ng, nstate))
     return None
 
 

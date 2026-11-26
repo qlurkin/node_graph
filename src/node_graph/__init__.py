@@ -34,6 +34,7 @@ from .core import (
     Link,
     Node,
     Routing,
+    RoutingWarning,
     current,
     reset,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "LayoutError",
     "Link",
     "Node",
+    "RoutingWarning",
     "chain",
     "graph",
     "link",
