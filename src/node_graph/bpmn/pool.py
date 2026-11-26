@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from itertools import pairwise
 
-from ..core import FrameDrawing, Rect
+from ..core import FrameDrawing, Graph, LayoutError, Rect
 from ..frames import Frame, text_label
+from ..validate import ancestors, describe, frame_name
 
 BAND = 28
 LANE_PADDING = 20
@@ -36,6 +37,11 @@ def _lane_decoration(label: str | None, x: float, y: float, w: float, h: float) 
 
 
 @dataclass(eq=False)
+class Lane(Frame):
+    """A lane of a pool. Create it with :meth:`Pool.lane`."""
+
+
+@dataclass(eq=False)
 class Pool(Frame):
     """A pool: a frame that contains lanes stacked vertically.
 
@@ -47,9 +53,9 @@ class Pool(Frame):
         lanes: The lanes of the pool, in order.
     """
 
-    lanes: list[Frame] = field(default_factory=list)
+    lanes: list[Lane] = field(default_factory=list)
 
-    def lane(self, label: str | None = None) -> Frame:
+    def lane(self, label: str | None = None) -> Lane:
         """Create a lane of the pool.
 
         The lane must be used as a context manager inside the ``with`` block of the
@@ -61,9 +67,43 @@ class Pool(Frame):
         Returns:
             The new lane.
         """
-        lane = Frame(label=label, decoration=_lane_decoration, padding=LANE_PADDING)
+        lane = Lane(label=label, decoration=_lane_decoration, padding=LANE_PADDING)
         self.lanes.append(lane)
         return lane
+
+    def check(self, g: Graph) -> None:
+        """Check that the lanes can be stacked.
+
+        The lanes are stacked in the order they are declared, so the rows of a lane
+        must all be below those of the previous lane. When the pool has lanes, every
+        node of the pool must be in one of them.
+
+        Args:
+            g: The graph.
+
+        Raises:
+            LayoutError: The lanes share rows or are not in their declaration
+                order, or a node is in the pool but in none of its lanes.
+        """
+        if not self.lanes:
+            return
+        for n in g.nodes:
+            if n.frame is self:
+                raise LayoutError(
+                    f"{describe(n)} is in {frame_name(self)} but in none of its lanes"
+                )
+        bands = []
+        for lane in self.lanes:
+            rows = [n.row for n in g.nodes if lane in ancestors(n.frame)]
+            if rows:
+                bands.append((lane, min(rows), max(rows)))
+        for (a, a_min, a_max), (b, b_min, b_max) in pairwise(bands):
+            if b_min <= a_max:
+                raise LayoutError(
+                    f"{frame_name(b)} (rows {b_min} to {b_max}) must be entirely below "
+                    f"{frame_name(a)} (rows {a_min} to {a_max}): the lanes of a pool are "
+                    "stacked in the order they are declared and cannot share rows"
+                )
 
     def adjust(self, rects: dict[Frame, Rect]) -> None:
         """Make the lanes as wide as the pool and stack them without gaps.

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Self
 
-from .core import FrameDecoration, FrameDrawing, Rect, current
+from .core import FrameDecoration, FrameDrawing, Graph, Rect, current
 from .text import text_size, text_svg
 
 
@@ -162,6 +162,19 @@ class Frame:
 
         Args:
             rects: Rectangle of each non-empty frame. Modified in place.
+        """
+
+    def check(self, g: Graph) -> None:
+        """Hook called by the renderer before the layout, to reject invalid contents.
+
+        A composite frame can override this method to enforce rules on the
+        placement of its nodes.
+
+        Args:
+            g: The graph.
+
+        Raises:
+            LayoutError: The contents of the frame cannot be drawn correctly.
         """
 
     def __enter__(self) -> Self:

@@ -14,6 +14,10 @@ Point = tuple[float, float]
 Rect = tuple[float, float, float, float]  # (x0, y0, x1, y1)
 
 
+class LayoutError(ValueError):
+    """The graph cannot be drawn correctly, for example two nodes share a cell."""
+
+
 class Direction(Enum):
     """A side of a node, or a direction of travel (y axis pointing down)."""
 

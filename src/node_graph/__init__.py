@@ -25,7 +25,18 @@ from __future__ import annotations
 from itertools import pairwise
 from pathlib import Path
 
-from .core import Arrow, Decoration, Direction, Graph, Link, Node, Routing, current, reset
+from .core import (
+    Arrow,
+    Decoration,
+    Direction,
+    Graph,
+    LayoutError,
+    Link,
+    Node,
+    Routing,
+    current,
+    reset,
+)
 from .decorations import plain
 from .frames import Frame
 from .render import render
@@ -33,6 +44,7 @@ from .render import render
 __all__ = [
     "Direction",
     "Frame",
+    "LayoutError",
     "Link",
     "Node",
     "chain",
@@ -215,6 +227,11 @@ def save(path: str | Path) -> None:
 
     Args:
         path: Destination file.
+
+    Raises:
+        LayoutError: The graph cannot be drawn correctly: two nodes in the same
+            cell, lanes out of order, a node drawn inside a frame it does not
+            belong to, overlapping frames.
     """
     Path(path).write_text(render(current()), encoding="utf-8")
 

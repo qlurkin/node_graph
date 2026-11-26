@@ -15,6 +15,7 @@ from .layout import Layout, layout
 from .routing import Request, label_position, rounded_path, route_all
 from .search import Segment
 from .text import text_size, text_svg
+from .validate import check_frames, check_graph
 
 
 def _unit(a: Point, b: Point) -> Point:
@@ -165,7 +166,12 @@ def render(g: Graph) -> str:
 
     Returns:
         The SVG, as a string.
+
+    Raises:
+        LayoutError: The graph cannot be drawn correctly, see
+            :mod:`node_graph.validate`.
     """
+    check_graph(g)
     lay, boxes, paths = _layout_and_route(g)
     placed = lay.placed
     segments = [seg for pts in paths for seg in itertools.pairwise(pts)]
@@ -174,6 +180,7 @@ def render(g: Graph) -> str:
         for lk, pts in zip(g.links, paths, strict=True)
     ]
     rects = _frame_rects(g, boxes)
+    check_frames(g, boxes, rects)
     drawings = {
         f: f.decoration(f.label, r[0], r[1], r[2] - r[0], r[3] - r[1])
         for f in g.frames
