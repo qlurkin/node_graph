@@ -41,7 +41,7 @@ __all__ = [
 
 
 def graph(
-    gap: float = 10,
+    gap: float = 30,
     gapx: float | None = None,
     gapy: float | None = None,
     *,
