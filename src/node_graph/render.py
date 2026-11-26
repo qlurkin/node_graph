@@ -199,9 +199,9 @@ def _layout_and_route(g: Graph) -> Drawing:
     """Compute the layout and the routing, iteratively.
 
     The links are first routed with a minimal clearance, and their labels placed.
-    Wherever links or labels come close to a node, the rows and columns of the grid
-    are moved apart (distances only grow). Once the grid is stable, the final
-    routing is computed.
+    Wherever links, labels or frames come close to a node, or a frame needs more
+    room (see :meth:`Frame.room`), the rows and columns of the grid are moved apart
+    (distances only grow). Once the grid is stable, the final routing is computed.
     """
     row_min: Pairs = {}
     col_min: Pairs = {}
@@ -219,12 +219,13 @@ def _layout_and_route(g: Graph) -> Drawing:
             lay, boxes, _label_rooms(draft.paths, draft.labels, g.routing)
         )
         stretch_rows, stretch_cols = stretch_needs(lay, _stretches(g, draft.paths, draft.labels))
-        for needs, extra in ((rows, label_rows), (rows, stretch_rows)):
-            for k, v in extra.items():
-                needs[k] = max(needs.get(k, 0.0), v)
-        for needs, extra in ((cols, label_cols), (cols, stretch_cols)):
-            for k, v in extra.items():
-                needs[k] = max(needs.get(k, 0.0), v)
+        extras = [(label_rows, label_cols), (stretch_rows, stretch_cols)]
+        frame_rects = _frame_rects(g, boxes)
+        extras += [f.room(g, frame_rects, lay, boxes) for f in g.frames if f in frame_rects]
+        for extra_rows, extra_cols in extras:
+            for needs, extra in ((rows, extra_rows), (cols, extra_cols)):
+                for k, v in extra.items():
+                    needs[k] = max(needs.get(k, 0.0), v)
         grown_r, grown_c = _grow(rows, row_min), _grow(cols, col_min)
         if not grown_r and not grown_c:
             break

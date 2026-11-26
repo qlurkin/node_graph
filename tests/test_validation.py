@@ -157,3 +157,20 @@ def test_save_raises(tmp_path) -> None:
     with raises("same cell"):
         save(tmp_path / "out.svg")
     assert not (tmp_path / "out.svg").exists()
+
+
+def test_pool_without_lanes_fits_its_label() -> None:
+    from node_graph.bpmn.pool import band_width
+    from node_graph.render import _frame_rects, _layout_and_route
+    from node_graph.text import text_size
+
+    graph()
+    name = "a pool\non two lines, longer than its one task"
+    with pool(name) as p:
+        task("a")
+    drawing = _layout_and_route(current())
+    _, y0, _, y1 = _frame_rects(current(), drawing.boxes)[p]
+    length, thickness = text_size(name)
+    assert y1 - y0 >= length
+    assert band_width(name) >= thickness
+    assert f'width="{band_width(name):g}"' in render(current())

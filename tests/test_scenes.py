@@ -12,12 +12,15 @@ from pathlib import Path
 
 import pytest
 
+from node_graph.bpmn.pool import Lane, Pool, band_width
 from node_graph.core import Graph, Rect
 from node_graph.labels import node_rects, shape_rect, xlabel_rect
 from node_graph.linklabels import end_rooms, hits, shortage
-from node_graph.render import _layout_and_route, render
+from node_graph.render import _frame_rects, _layout_and_route, render
 from node_graph.routing import segments
 from node_graph.search import Segment
+from node_graph.text import text_size
+from node_graph.validate import ancestors
 
 from .scenes import SCENES
 
@@ -159,6 +162,34 @@ def test_links_avoid_their_own_xlabels(scene: tuple[str, Graph]) -> None:
                 assert not any(hits(seg, xr) for seg in segments(pts)), (
                     f"a link of {n.xlabel!r} crosses it"
                 )
+
+
+def _frames(g: Graph):
+    drawing = _layout_and_route(g)
+    return drawing, _frame_rects(g, drawing.boxes)
+
+
+def test_pool_and_lane_labels_fit(scene: tuple[str, Graph]) -> None:
+    _, g = scene
+    _, rects = _frames(g)
+    for f, (x0, y0, x1, y1) in rects.items():
+        if isinstance(f, (Pool, Lane)) and f.label:
+            length, thickness = text_size(f.label)
+            assert length <= y1 - y0, f"{f.label!r} is longer than its band"
+            band = band_width(f.label)
+            assert thickness <= band <= x1 - x0, f"{f.label!r} is wider than its band"
+
+
+def test_nodes_keep_clear_of_foreign_frames(scene: tuple[str, Graph]) -> None:
+    _, g = scene
+    drawing, rects = _frames(g)
+    clear = g.routing.clear
+    for f, r in rects.items():
+        d = f.decoration(f.label, r[0], r[1], r[2] - r[0], r[3] - r[1])
+        outer = (r[0] - d.left - clear, r[1] - d.top - clear, r[2] + clear, r[3] + clear)
+        for n, box in drawing.boxes.items():
+            if f not in ancestors(n.frame):
+                assert not _overlap(box, outer), f"{n.content!r} is too close to {f.label!r}"
 
 
 def test_snapshot(scene: tuple[str, Graph], update_snapshots: bool) -> None:

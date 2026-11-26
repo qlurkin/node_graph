@@ -122,10 +122,32 @@ def labels() -> Graph:
     return current()
 
 
+def lanes() -> Graph:
+    """A pool and lanes whose names are longer, or have more lines, than they fit.
+
+    With nodes outside the pool, just above and just below it.
+    """
+    graph()
+    above = node("outside, above")
+    with pool("A pool name that is longer than the pool itself") as p:
+        with p.lane("Service client"):
+            s = start().below(above)
+            a = task("Recevoir").right_of(s)
+        with p.lane("Logistique\net transport"):
+            b = task("Préparer").below(a)
+        with p.lane("Direction"):
+            c = task("Valider").below(b)
+            e = end().right_of(c)
+    node("outside, below").below(s, amount=3)
+    sequence(s, a, b, c, e)
+    return current()
+
+
 SCENES: dict[str, Callable[[], Graph]] = {
     "basic": basic,
     "bpmn_pool": bpmn_pool,
     "bubble_sort": bubble_sort,
     "formatting": formatting,
     "labels": labels,
+    "lanes": lanes,
 }

@@ -3,42 +3,72 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import pairwise
 
-from ..core import FrameDrawing, Graph, LayoutError, Rect
+from ..channels import Pairs
+from ..core import FrameDrawing, Graph, LayoutError, Node, Rect
 from ..frames import Frame, text_label
+from ..layout import Layout
+from ..text import text_size
 from ..validate import ancestors, describe, frame_name
 
-BAND = 28
+BAND = 28  # minimum width of the band that holds the label
+BAND_MARGIN = 5  # margin between the lines of a label and the sides of its band
+LABEL_MARGIN = 10  # margin between the ends of a label and the ends of its band
 LANE_PADDING = 20
+POOL_FILL = "#d9d9d9"
+LANE_FILL = "#efefef"
+
+
+def band_width(label: str | None) -> float:
+    """Width of the band of a pool or of a lane: its label is written across it."""
+    if not label:
+        return BAND
+    return max(BAND, text_size(label)[1] + 2 * BAND_MARGIN)
+
+
+def label_length(label: str | None) -> float:
+    """Height that a pool or a lane needs for its label, written along its band."""
+    if not label:
+        return 0
+    return text_size(label)[0] + 2 * LABEL_MARGIN
 
 
 def _banded_rect(
-    label: str | None, x: float, y: float, w: float, h: float, fill: str
+    label: str | None, x: float, y: float, w: float, h: float, fill: str, band: float
 ) -> FrameDrawing:
     """Draw a rectangle with a vertical band on its left, inside of it, that holds the label."""
     svg = (
-        f'<rect x="{x:g}" y="{y:g}" width="{BAND:g}" height="{h:g}" fill="{fill}" stroke="black"/>'
+        f'<rect x="{x:g}" y="{y:g}" width="{band:g}" height="{h:g}" fill="{fill}" stroke="black"/>'
         f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" fill="none" stroke="black"/>'
     )
     if label:
-        svg += text_label(label, x + BAND / 2, y + h / 2, "middle", rotate=True)
+        svg += text_label(label, x + band / 2, y + h / 2, "middle", rotate=True)
     return FrameDrawing(svg)
 
 
 def _pool_decoration(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
     """Frame decoration of a pool."""
-    return _banded_rect(label, x, y, w, h, "#d9d9d9")
+    return _banded_rect(label, x, y, w, h, POOL_FILL, band_width(label))
 
 
-def _lane_decoration(label: str | None, x: float, y: float, w: float, h: float) -> FrameDrawing:
-    """Frame decoration of a lane."""
-    return _banded_rect(label, x, y, w, h, "#efefef")
+def _lane_decoration(
+    label: str | None, x: float, y: float, w: float, h: float, band: float = BAND
+) -> FrameDrawing:
+    """Frame decoration of a lane; the lanes of a pool share the width of their bands."""
+    return _banded_rect(label, x, y, w, h, LANE_FILL, band)
 
 
 @dataclass(eq=False)
 class Lane(Frame):
     """A lane of a pool. Create it with :meth:`Pool.lane`."""
+
+    def room(
+        self, g: Graph, rects: dict[Frame, Rect], lay: Layout, boxes: dict[Node, Rect]
+    ) -> tuple[Pairs, Pairs]:
+        """The room of a lane is managed by its pool (see :meth:`Pool.room`)."""
+        return {}, {}
 
 
 @dataclass(eq=False)
@@ -54,6 +84,9 @@ class Pool(Frame):
     """
 
     lanes: list[Lane] = field(default_factory=list)
+    # Missing height between consecutive lanes, found by adjust(): (rows of the lane
+    # above, rows of the lane below, missing height).
+    _shortfalls: list[tuple[int, int, float]] = field(default_factory=list, repr=False)
 
     def lane(self, label: str | None = None) -> Lane:
         """Create a lane of the pool.
@@ -108,26 +141,68 @@ class Pool(Frame):
     def adjust(self, rects: dict[Frame, Rect]) -> None:
         """Make the lanes as wide as the pool and stack them without gaps.
 
+        Each lane, and the pool, is made tall enough for its label, by growing it
+        evenly above and below its contents. Between two lanes, that room comes
+        from the space that separates their contents: when it is not enough, the
+        missing height is recorded for :meth:`room`, which asks the layout for it.
+
         Args:
             rects: Rectangle of each non-empty frame. Modified in place.
         """
-        lanes = [lane for lane in self.lanes if lane in rects]
+        self._shortfalls = []
         if self not in rects:
             return
+        pool_band = band_width(self.label)
+        lanes = [lane for lane in self.lanes if lane in rects]
         if not lanes:
             x0, y0, x1, y1 = rects[self]
-            rects[self] = (x0 - BAND, y0, x1, y1)
+            extra = max(0.0, label_length(self.label) - (y1 - y0)) / 2
+            rects[self] = (x0 - pool_band, y0 - extra, x1, y1 + extra)
             return
-        x0 = min(rects[lane][0] for lane in lanes) - BAND
+        lane_band = max(band_width(lane.label) for lane in lanes)
+        for lane in lanes:
+            lane.decoration = partial(_lane_decoration, band=lane_band)
+        x0 = min(rects[lane][0] for lane in lanes) - lane_band
         x1 = max(rects[lane][2] for lane in lanes)
         tops = [rects[lane][1] for lane in lanes]
         bottoms = [rects[lane][3] for lane in lanes]
-        # boundaries: middle between the bottom of a lane and the top of the next one
-        cuts = [(b + t) / 2 for b, t in zip(bottoms, tops[1:], strict=False)]
-        edges = [tops[0], *cuts, bottoms[-1]]
+        # room each lane needs above and below its contents for its label
+        extra = [
+            max(0.0, label_length(lane.label) - (b - t)) / 2
+            for lane, t, b in zip(lanes, tops, bottoms, strict=True)
+        ]
+        edges = [tops[0] - extra[0]]
+        for k in range(len(lanes) - 1):
+            # the boundary goes in the middle of what the two lanes leave free
+            lo, hi = bottoms[k] + extra[k], tops[k + 1] - extra[k + 1]
+            edges.append((lo + hi) / 2)
+            # the paddings of two lanes may overlap; not when a label needs the room
+            if lo > hi and (extra[k] > 0 or extra[k + 1] > 0):
+                self._shortfalls.append((k, k + 1, lo - hi))
+        edges.append(bottoms[-1] + extra[-1])
+        # the pool label: grow the first and the last lanes outward
+        grow = max(0.0, label_length(self.label) - (edges[-1] - edges[0])) / 2
+        edges[0] -= grow
+        edges[-1] += grow
         for lane, (top, bottom) in zip(lanes, pairwise(edges), strict=True):
             rects[lane] = (x0, top, x1, bottom)
-        rects[self] = (x0 - BAND, edges[0], x1, edges[-1])
+        rects[self] = (x0 - pool_band, edges[0], x1, edges[-1])
+
+    def room(
+        self, g: Graph, rects: dict[Frame, Rect], lay: Layout, boxes: dict[Node, Rect]
+    ) -> tuple[Pairs, Pairs]:
+        """Ask for the room the lane labels need between the lanes.
+
+        Also keeps the nodes outside the pool away from it, like any frame.
+        """
+        rows, cols = super().room(g, rects, lay, boxes)
+        lanes = [lane for lane in self.lanes if lane in rects]
+        for k, k1, missing in self._shortfalls:
+            last = max(n.row for n in g.nodes if lanes[k] in ancestors(n.frame))
+            first = min(n.row for n in g.nodes if lanes[k1] in ancestors(n.frame))
+            dist = lay.rows[first] - lay.rows[last] + missing
+            rows[(last, first)] = max(rows.get((last, first), 0.0), dist)
+        return rows, cols
 
 
 def pool(label: str | None = None) -> Pool:
